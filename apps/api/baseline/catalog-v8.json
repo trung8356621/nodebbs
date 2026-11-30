@@ -1,0 +1,14 @@
+{
+  "columns": {
+    "count": 994,
+    "sha256": "89d3cadc0492d2c824fc88637005b83e3280996e239e288952a3746d861afbd6"
+  },
+  "constraints": {
+    "count": 275,
+    "sha256": "2fd9a6259923ee0aadbef8a3bdc7dd777a6d5cc57f44292f81913090e9adc667"
+  },
+  "indexes": {
+    "count": 379,
+    "sha256": "37abd28d869d2a70d59df477b442b31629007b9b2e87501131f82e5f2c2a93ff"
+  }
+}

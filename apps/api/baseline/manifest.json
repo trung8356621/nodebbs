@@ -94,6 +94,15 @@
           "sha256": "135f7ffc7e2dbb8b8b335072753ab3674c5f57cc2d73d34c7bad6cfae463e665"
         }
       ]
+    },
+    {
+      "version": 8,
+      "files": [
+        {
+          "file": "0013_forum_ingest.sql",
+          "sha256": "af16ef5c834ee92916315ba6ad87a8254bde9a2104f000a3406be763b980a4f1"
+        }
+      ]
     }
   ]
 }
