@@ -130,11 +130,22 @@ export async function migrate(c) {
   // Preserve the v1 checksum format; append immutable records for future versions.
   const migrations = document.migrations || [document];
   let previous = 0;
+  const verifiedSql = new Map();
   for (const migration of migrations) {
     if (!Number.isInteger(migration.version) || migration.version <= previous || !migration.files?.length) throw new Error('Invalid migration order');
     previous = migration.version;
     for (const entry of migration.files) {
-      if (!/^[a-zA-Z0-9_]+\.sql$/.test(entry.file) || sha(fs.readFileSync(path.join(dir,entry.file))) !== entry.sha256) throw new Error('Migration checksum mismatch');
+      if (!/^[a-zA-Z0-9_]+\.sql$/.test(entry.file)) throw new Error('Invalid migration filename');
+      const raw = fs.readFileSync(path.join(dir, entry.file));
+      let sql = raw.toString('utf8');
+      if (sha(raw) !== entry.sha256) {
+        // v7 was recorded from a CRLF checkout; Git now checks out these SQL files as LF.
+        // Accept only if reconstituting the original v7 bytes gives the exact recorded hash.
+        if (migration.version !== 7 || sql.includes('\r')) throw new Error('Migration checksum mismatch: ' + entry.file);
+        sql = sql.replaceAll('\n', '\r\n');
+        if (sha(sql) !== entry.sha256) throw new Error('Migration checksum mismatch: ' + entry.file);
+      }
+      verifiedSql.set(entry, sql);
     }
   }
   const client = await connect(c);
@@ -162,7 +173,7 @@ export async function migrate(c) {
         console.log('Migration already applied: ' + c.database + ' v' + migration.version);
       } else {
         for (const entry of migration.files) {
-          for (const statement of fs.readFileSync(path.join(dir,entry.file),'utf8').split('--> statement-breakpoint')) if (statement.trim()) await client.query(statement);
+          for (const statement of verifiedSql.get(entry).split('--> statement-breakpoint')) if (statement.trim()) await client.query(statement);
         }
         await client.query('INSERT INTO pbn_meta.schema_versions(version,checksum) VALUES($1,$2)',[migration.version,checksum]);
         console.log('Migration applied: ' + c.database + ' v' + migration.version);
