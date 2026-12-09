@@ -4,6 +4,7 @@ import { usePbnTranslations } from "@/i18n/useTranslations";
 import Link from '@/components/common/Link';
 import { Badge } from '@/components/ui/badge';
 import { useTopicContext } from '@/modules/forum/contexts/TopicContext';
+import { buildEncodedPath } from '@/lib/seo-path';
 
 /**
  * 话题标签列表
@@ -23,7 +24,7 @@ export default function TopicTags({
     return null;
   }
   const tagList = <div className='flex flex-wrap gap-2'>
-      {topic.tags.map(tag => <Link key={tag.id} href={`/tags/${tag.slug}`}>
+      {topic.tags.map(tag => <Link key={tag.id} href={buildEncodedPath('tags', tag.slug)}>
           <Badge variant="secondary" className="hover:bg-secondary/80 transition-colors cursor-pointer">
             {tag.name}
           </Badge>

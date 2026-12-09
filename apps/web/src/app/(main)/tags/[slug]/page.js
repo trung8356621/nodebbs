@@ -2,7 +2,7 @@ import { getPbnTranslations } from '@/i18n/server';
 import { notFound } from 'next/navigation';
 import { getTopicsData, getTagData } from '@/modules/forum/server';
 import { TagView } from '@/modules/forum/ui';
-import { applyCanonical, applyOgImage } from '@/lib/server/seo';
+import { applyCanonical, applyOgImage, decodePathSegment } from '@/lib/server/seo';
 import { getSiteInfo } from '@/lib/server/layout';
 
 export async function generateMetadata({ params, searchParams }) {
@@ -11,7 +11,8 @@ export async function generateMetadata({ params, searchParams }) {
   const resolvedSearchParams = await searchParams;
   const page = parseInt(resolvedSearchParams?.p, 10) || 1;
   const sort = resolvedSearchParams?.sort || 'latest';
-  const tag = await getTagData(resolvedParams.slug, pbnT);
+  const slug = decodePathSegment(resolvedParams.slug);
+  const tag = await getTagData(slug, pbnT);
   if (!tag) {
     notFound();
   }
@@ -20,7 +21,7 @@ export async function generateMetadata({ params, searchParams }) {
     page: 1,
     sort: 'latest',
     limit: 1,
-    tag: resolvedParams.slug,
+    tag: slug,
   }, pbnT);
   const empty = Number(list?.total || 0) < 1;
 
@@ -36,9 +37,9 @@ export async function generateMetadata({ params, searchParams }) {
       siteName,
     },
   };
-  applyOgImage(metadata, { siteUrl, siteLogo, alt: siteName || tag.name });
+  await applyOgImage(metadata, { siteUrl, siteLogo, alt: siteName || tag.name });
   await applyCanonical(metadata, {
-    path: `/tags/${resolvedParams.slug}`,
+    path: `/tags/${slug}`,
     page,
     siteUrl,
     query: sort !== 'latest' ? { sort } : undefined,
@@ -53,7 +54,7 @@ export default async function TagTopicListPage({ params, searchParams }) {
   const page = parseInt(resolvedSearchParams.p) || 1;
   const sort = resolvedSearchParams.sort || 'latest';
   const LIMIT = 50;
-  const slug = resolvedParams.slug;
+  const slug = decodePathSegment(resolvedParams.slug);
   const [tag, data] = await Promise.all([
     getTagData(slug, pbnT),
     getTopicsData({

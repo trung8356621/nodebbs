@@ -1,4 +1,11 @@
 import { getSiteInfo } from './layout.js';
+export {
+  buildEncodedPath,
+  buildSitemapLoc,
+  decodePathSegment,
+  encodePathSegment,
+} from '../seo-path.js';
+import { encodePathSegment } from '../seo-path.js';
 
 /**
  * Public SEO helpers.
@@ -16,7 +23,9 @@ import { getSiteInfo } from './layout.js';
 export function buildCanonicalPath(pathname, opts = {}) {
   const pageParam = opts.pageParam || 'p';
   const page = Number(opts.page) || 1;
-  const base = `/${String(pathname || '').replace(/^\/+/, '')}`.replace(/\/$/, '') || '/';
+  const raw = String(pathname || '').replace(/^\/+/, '');
+  const parts = raw ? raw.split('/').filter(Boolean).map((p) => encodePathSegment(p)) : [];
+  const base = parts.length ? `/${parts.join('/')}` : '/';
 
   const query = { ...(opts.query || {}) };
   if (page > 1) {
@@ -42,7 +51,14 @@ export function toAbsoluteUrl(siteUrl, canonicalPath) {
   if (!siteUrl) return undefined;
   const origin = siteUrl.replace(/\/+$/, '');
   if (!canonicalPath || canonicalPath === '/') return `${origin}/`;
-  return `${origin}${canonicalPath.startsWith('/') ? canonicalPath : `/${canonicalPath}`}`;
+  // Encode each path segment; keep query as-is if already built by buildCanonicalPath.
+  const [pathPart, queryPart] = String(canonicalPath).split('?');
+  const segments = pathPart.replace(/^\/+/, '').split('/').filter(Boolean);
+  const encodedPath = segments.length
+    ? `/${segments.map((s) => encodePathSegment(s)).join('/')}`
+    : '/';
+  const abs = `${origin}${encodedPath}`;
+  return queryPart ? `${abs}?${queryPart}` : abs;
 }
 
 /**
@@ -91,8 +107,13 @@ export function buildMetaDescription(content, maxLen = 155) {
   text = text.replace(/```[\s\S]*?```/g, ' ');
   text = text.replace(/`[^`]*`/g, ' ');
   text = text.replace(/[#*_>~]+/g, ' ');
+  // Drop markdown/list markers like "- " or "* " at line/item starts.
+  text = text.replace(/(^|[\n\r]|[\s])[-*•]+\s+/g, '$1');
   text = text.replace(/\\n/gi, ' ');
   text = text.replace(/[\r\n\t\f\v]+/g, ' ');
+  text = text.replace(/\s+/g, ' ').trim();
+  // Remove space before common punctuation.
+  text = text.replace(/\s+([,.:;!?…])/g, '$1');
   text = text.replace(/\s+/g, ' ').trim();
 
   if (!text) return '';
@@ -105,6 +126,25 @@ export function buildMetaDescription(content, maxLen = 155) {
 }
 
 /**
+ * Append " | site" only when short and title does not already end with the site name.
+ * @param {string} title
+ * @param {string} siteName
+ * @param {number} [softMax=60]
+ */
+export function withSiteTitle(title, siteName, softMax = 60) {
+  const raw = String(title || '').trim() || 'Untitled';
+  const site = String(siteName || '').trim();
+  if (!site) return raw;
+  const siteSuffix = ` | ${site}`;
+  if (raw === site || raw.endsWith(siteSuffix) || raw.endsWith(`| ${site}`)) {
+    return raw;
+  }
+  const withSite = `${raw}${siteSuffix}`;
+  if (withSite.length <= softMax) return withSite;
+  return raw;
+}
+
+/**
  * Topic document title: "<title> | <site>" when short; absolute title only when long.
  * Avoids i18n suffix like " - Chi tiết chủ đề".
  * @param {string} topicTitle
@@ -112,18 +152,13 @@ export function buildMetaDescription(content, maxLen = 155) {
  * @param {number} [softMax=60]
  */
 export function buildTopicDocumentTitle(topicTitle, siteName, softMax = 60) {
-  const raw = String(topicTitle || '').trim() || 'Topic';
-  const site = String(siteName || '').trim();
-  if (!site) return { absolute: raw };
-  const withSite = `${raw} | ${site}`;
-  if (withSite.length <= softMax) {
-    return { absolute: withSite };
-  }
-  return { absolute: raw };
+  const absolute = withSiteTitle(topicTitle, siteName, softMax);
+  return { absolute };
 }
 
 /**
  * First image URL from markdown/HTML content, resolved against siteUrl when relative.
+ * Prefer original /uploads/... over IPX transform URLs for OG.
  * @param {string} content
  * @param {string} [siteUrl]
  * @returns {string|null}
@@ -132,8 +167,15 @@ export function extractFirstImageUrl(content, siteUrl = '') {
   const raw = String(content || '');
   const md = raw.match(/!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/);
   const html = raw.match(/<img[^>]+src=["']([^"']+)["']/i);
-  const candidate = (md?.[1] || html?.[1] || '').trim();
+  let candidate = (md?.[1] || html?.[1] || '').trim();
   if (!candidate) return null;
+
+  // Collapse IPX-style /uploads/<modifiers>/topics/... → /uploads/topics/...
+  candidate = candidate.replace(
+    /^(\/uploads\/)[^/]+\/((?:assets|avatars|topics|badges|items|frames|emojis)\/)/i,
+    '$1$2',
+  );
+
   if (/^https?:\/\//i.test(candidate)) return candidate;
   if (candidate.startsWith('//')) return `https:${candidate}`;
   const origin = String(siteUrl || '').replace(/\/+$/, '');
@@ -156,13 +198,55 @@ export function resolveDefaultOgImage(siteUrl, siteLogo = '/logo.svg') {
 }
 
 /**
- * Attach openGraph/twitter images.
- * @param {object} metadata
- * @param {{ imageUrl?: string|null, siteUrl?: string, siteLogo?: string, alt?: string }} opts
+ * HEAD-check an image URL; treat non-2xx / network errors as missing.
+ * @param {string} imageUrl
+ * @param {number} [timeoutMs=2500]
  */
-export function applyOgImage(metadata, opts = {}) {
+export async function imageUrlExists(imageUrl, timeoutMs = 2500) {
+  if (!imageUrl) return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(imageUrl, {
+      method: 'HEAD',
+      redirect: 'follow',
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    if (res.ok) return true;
+    // Some static servers reject HEAD — fall back to ranged GET.
+    if (res.status === 405 || res.status === 501) {
+      const getRes = await fetch(imageUrl, {
+        method: 'GET',
+        headers: { Range: 'bytes=0-0' },
+        redirect: 'follow',
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+      return getRes.ok || getRes.status === 206;
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Attach openGraph/twitter images.
+ * When imageUrl is set but unreachable, fall back to site logo.
+ * @param {object} metadata
+ * @param {{ imageUrl?: string|null, siteUrl?: string, siteLogo?: string, alt?: string, verifyImage?: boolean }} opts
+ */
+export async function applyOgImage(metadata, opts = {}) {
   const siteUrl = opts.siteUrl || '';
-  const imageUrl = opts.imageUrl || resolveDefaultOgImage(siteUrl, opts.siteLogo);
+  const fallback = resolveDefaultOgImage(siteUrl, opts.siteLogo);
+  let imageUrl = opts.imageUrl || fallback;
+  if (opts.verifyImage && opts.imageUrl) {
+    const ok = await imageUrlExists(opts.imageUrl);
+    if (!ok) imageUrl = fallback;
+  }
   if (!imageUrl) return metadata;
   const alt = opts.alt || '';
   metadata.openGraph = {
@@ -175,39 +259,4 @@ export function applyOgImage(metadata, opts = {}) {
     images: [imageUrl],
   };
   return metadata;
-}
-
-/**
- * Decode a path segment if it was already percent-encoded, then encode once.
- * Avoids lua-%25C4%2591ao when slug accidentally arrives pre-encoded.
- * @param {string} segment
- */
-function encodePathSegment(segment) {
-  const raw = String(segment || '').replace(/^\/+|\/+$/g, '');
-  if (!raw) return '';
-  let decoded = raw;
-  try {
-    // Only decode when it looks percent-encoded to keep literal "%" slugs stable.
-    if (/%[0-9A-Fa-f]{2}/.test(raw)) {
-      decoded = decodeURIComponent(raw);
-    }
-  } catch {
-    decoded = raw;
-  }
-  return encodeURIComponent(decoded);
-}
-
-/**
- * Percent-encode each path segment for sitemap <loc> (ASCII-only).
- * @param {string} base
- * @param {...string} segments
- */
-export function buildSitemapLoc(base, ...segments) {
-  const origin = String(base || '').replace(/\/+$/, '');
-  const path = segments
-    .filter((s) => s !== undefined && s !== null && String(s).length > 0)
-    .map((s) => encodePathSegment(s))
-    .join('/');
-  if (!path) return `${origin}/`;
-  return `${origin}/${path}`;
 }

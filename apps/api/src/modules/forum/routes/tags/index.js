@@ -1,7 +1,21 @@
 import db from '#core/db/index.js';
-import { tags, topicTags, topics } from '#modules/forum/db/schema.js';
-import { eq, sql, desc, like, count } from 'drizzle-orm';
-import { generateSlug } from '#core/utils/slug.js';
+import { tags, topicTags, topics, categories } from '#modules/forum/db/schema.js';
+import { eq, sql, desc, like, count, and } from 'drizzle-orm';
+import { generateSlug, normalizeSlugParam } from '#core/utils/slug.js';
+
+/** Public (guest-visible) topic count for a tag — approved, not deleted, public category.
+ * Qualify tags.id as a raw identifier so SELECT aliases do not collapse it to bare "id".
+ */
+const publicTopicCountSql = sql`COALESCE((
+  SELECT COUNT(*)::int
+  FROM topic_tags tt
+  INNER JOIN topics t ON t.id = tt.topic_id
+  INNER JOIN categories c ON c.id = t.category_id
+  WHERE tt.tag_id = "tags"."id"
+    AND t.is_deleted = false
+    AND t.approval_status = 'approved'
+    AND c.is_private = false
+), 0)`.mapWith(Number);
 
 export default async function tagRoutes(fastify, options) {
   // 获取所有标签
@@ -22,7 +36,18 @@ export default async function tagRoutes(fastify, options) {
     const { search, page = 1, limit = 50 } = request.query;
     const offset = (page - 1) * limit;
 
-    let query = db.select().from(tags);
+    const selectFields = {
+      id: tags.id,
+      createdAt: tags.createdAt,
+      updatedAt: tags.updatedAt,
+      name: tags.name,
+      slug: tags.slug,
+      description: tags.description,
+      // Live public count for listings/SEO (denormalized topicCount can drift after soft-delete).
+      topicCount: publicTopicCountSql,
+    };
+
+    let query = db.select(selectFields).from(tags);
     let countQuery = db.select({ count: count() }).from(tags);
 
     if (search) {
@@ -32,7 +57,7 @@ export default async function tagRoutes(fastify, options) {
     }
 
     const tagsList = await query
-      .orderBy(desc(tags.topicCount), tags.name)
+      .orderBy(desc(publicTopicCountSql), tags.name)
       .limit(limit)
       .offset(offset);
 
@@ -60,9 +85,21 @@ export default async function tagRoutes(fastify, options) {
       }
     }
   }, async (request, reply) => {
-    const { slug } = request.params;
+    const slug = normalizeSlugParam(request.params.slug);
 
-    const [tag] = await db.select().from(tags).where(eq(tags.slug, slug)).limit(1);
+    const [tag] = await db
+      .select({
+        id: tags.id,
+        createdAt: tags.createdAt,
+        updatedAt: tags.updatedAt,
+        name: tags.name,
+        slug: tags.slug,
+        description: tags.description,
+        topicCount: publicTopicCountSql,
+      })
+      .from(tags)
+      .where(eq(tags.slug, slug))
+      .limit(1);
 
     if (!tag) {
       return reply.code(404).send({ error: '标签不存在' });
@@ -92,7 +129,7 @@ export default async function tagRoutes(fastify, options) {
       }
     }
   }, async (request, reply) => {
-    const { slug } = request.params;
+    const slug = normalizeSlugParam(request.params.slug);
     const { page = 1, limit = 20 } = request.query;
     const offset = (page - 1) * limit;
 
@@ -101,6 +138,13 @@ export default async function tagRoutes(fastify, options) {
     if (!tag) {
       return reply.code(404).send({ error: '标签不存在' });
     }
+
+    const publicTopicFilter = and(
+      eq(topicTags.tagId, tag.id),
+      eq(topics.isDeleted, false),
+      eq(topics.approvalStatus, 'approved'),
+      eq(categories.isPrivate, false),
+    );
 
     const topicsList = await db
       .select({
@@ -114,16 +158,19 @@ export default async function tagRoutes(fastify, options) {
       })
       .from(topicTags)
       .innerJoin(topics, eq(topicTags.topicId, topics.id))
-      .where(eq(topicTags.tagId, tag.id))
+      .innerJoin(categories, eq(topics.categoryId, categories.id))
+      .where(publicTopicFilter)
       .orderBy(desc(topics.createdAt))
       .limit(limit)
       .offset(offset);
 
-    // 获取总数量
+    // 获取总数量（仅 public）
     const [{ count: total }] = await db
       .select({ count: count() })
       .from(topicTags)
-      .where(eq(topicTags.tagId, tag.id));
+      .innerJoin(topics, eq(topicTags.topicId, topics.id))
+      .innerJoin(categories, eq(topics.categoryId, categories.id))
+      .where(publicTopicFilter);
 
     return {
       items: topicsList,

@@ -124,20 +124,16 @@ export async function getLayoutMetadata(pbnT = pbnRuntimeT) {
       apple: appleTouchIcon
     },
     openGraph: {
-      title: {
-        template: `%s | ${siteName}`,
-        default: siteName
-      },
+      // Do not template og:title — pages set branded titles via withSiteTitle / absolute.
+      // A `%s | site` template here double-appends when the page title already includes the site.
+      title: siteName,
       description: siteDescription,
       siteName,
       type: 'website'
     },
     twitter: {
       card: 'summary',
-      title: {
-        template: `%s | ${siteName}`,
-        default: siteName
-      },
+      title: siteName,
       description: siteDescription
     }
   };

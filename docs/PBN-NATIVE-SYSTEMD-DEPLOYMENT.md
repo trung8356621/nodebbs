@@ -32,6 +32,9 @@ Source tree: `/www/wwwroot/cholinktonghop.com/repo` (no `.git` required).
 
 Uploads / site meta: `/www/wwwroot/cholinktonghop.com/data`, `.env`, `secrets/`, `backups/`.
 
+`UPLOAD_ROOT` in `/etc/seo-ops/pbn-api.env` must be the host path  
+`/www/wwwroot/cholinktonghop.com/data/uploads` (not a Docker `/app/...` path).
+
 ---
 
 ## SSH (operator PC)

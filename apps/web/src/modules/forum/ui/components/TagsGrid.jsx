@@ -6,6 +6,7 @@ import Link from '@/components/common/Link';
 import { Badge } from '@/components/ui/badge';
 import { Search, Hash } from 'lucide-react';
 import { Input } from '@/components/ui/input';
+import { buildEncodedPath } from '@/lib/seo-path';
 export default function TagsGrid({
   tags = []
 }) {
@@ -29,7 +30,7 @@ export default function TagsGrid({
       </div>
 
       {filteredTags.length > 0 ? <div className='grid grid-cols-1 md:grid-cols-2 gap-3'>
-          {filteredTags.map(tag => <Link key={tag.id} href={`/tags/${tag.slug}`} className='group flex flex-col h-full bg-card border border-border rounded-lg p-5 hover:shadow-md transition-shadow'>
+          {filteredTags.map(tag => <Link key={tag.id} href={buildEncodedPath('tags', tag.slug)} className='group flex flex-col h-full bg-card border border-border rounded-lg p-5 hover:shadow-md transition-shadow'>
               <div className='flex items-start justify-between'>
                 <div className='flex items-center gap-2'>
                   <div className='p-1.5 rounded-md bg-muted/50 text-muted-foreground group-hover:text-primary group-hover:bg-primary/10 transition-colors'>

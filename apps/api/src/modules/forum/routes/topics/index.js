@@ -1,6 +1,6 @@
 import {effectivePinned,pinExpiresAt,seoExpiresAt,effectiveLinkPolicy} from '../../services/pinService.js';
 import { eq, sql, desc, and, or, like, inArray, not, count, lt, gt } from 'drizzle-orm';
-import { generateSlug } from '#core/utils/slug.js';
+import { generateSlug, normalizeSlugParam } from '#core/utils/slug.js';
 
 import db from '#core/db/index.js';
 import {
@@ -381,10 +381,11 @@ export default async function topicRoutes(fastify, options) {
       // 处理标签过滤：先获取 tagRecord，后面构建 query 时使用
       let tagRecord = null;
       if (tag) {
+        const tagSlug = normalizeSlugParam(tag);
         [tagRecord] = await db
           .select({ id: tags.id })
           .from(tags)
-          .where(eq(tags.slug, tag))
+          .where(eq(tags.slug, tagSlug))
           .limit(1);
 
         if (!tagRecord) {

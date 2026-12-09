@@ -47,7 +47,7 @@ export async function generateMetadata({
       siteName,
     }
   };
-  applyOgImage(metadata, { siteUrl, siteLogo, alt: siteName });
+  await applyOgImage(metadata, { siteUrl, siteLogo, alt: siteName });
   // Page 1 of default sort → `/`; other sorts / pages are self-canonical (not forced to home).
   await applyCanonical(metadata, {
     path: '/',

@@ -1,6 +1,25 @@
 import pinyin from 'pinyin';
 
 /**
+ * Normalize a route/query slug that may still be percent-encoded
+ * (e.g. Next params or double-encoded clients → lua-%C4%91ao).
+ * @param {string} slug
+ * @returns {string}
+ */
+export function normalizeSlugParam(slug) {
+  const raw = String(slug ?? '').trim();
+  if (!raw) return '';
+  try {
+    if (/%[0-9A-Fa-f]{2}/.test(raw)) {
+      return decodeURIComponent(raw);
+    }
+  } catch {
+    return raw;
+  }
+  return raw;
+}
+
+/**
  * 统一生成 Slug 标识
  * 
  * 转换逻辑：

@@ -6,10 +6,12 @@ import { getSiteInfo } from '@/lib/server/layout';
 import {
   applyCanonical,
   applyOgImage,
+  buildEncodedPath,
   buildMetaDescription,
   buildTopicDocumentTitle,
   extractFirstImageUrl,
   toAbsoluteUrl,
+  withSiteTitle,
 } from '@/lib/server/seo';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { TopicView } from '@/modules/forum/ui';
@@ -34,12 +36,13 @@ export async function generateMetadata({ params, searchParams }) {
   const { siteName, siteUrl, siteLogo } = await getSiteInfo(pbnT);
   const description = buildMetaDescription(topic.content);
   const firstImage = extractFirstImageUrl(topic.content, siteUrl);
+  const ogTitle = withSiteTitle(topic.title, siteName);
 
   const metadata = {
     title: buildTopicDocumentTitle(topic.title, siteName),
     description,
     openGraph: {
-      title: topic.title,
+      title: ogTitle,
       description,
       type: 'article',
       siteName,
@@ -49,16 +52,17 @@ export async function generateMetadata({ params, searchParams }) {
     },
     twitter: {
       card: 'summary_large_image',
-      title: topic.title,
+      title: ogTitle,
       description,
     },
   };
 
-  applyOgImage(metadata, {
+  await applyOgImage(metadata, {
     imageUrl: firstImage,
     siteUrl,
     siteLogo,
     alt: siteName || topic.title,
+    verifyImage: Boolean(firstImage),
   });
 
   await applyCanonical(metadata, {
@@ -136,7 +140,7 @@ export default async function TopicDetailPage({ params, searchParams }) {
               position: 2,
               name: topic.categoryName || topic.categorySlug,
               item: siteUrl
-                ? toAbsoluteUrl(siteUrl, `/categories/${topic.categorySlug}`)
+                ? toAbsoluteUrl(siteUrl, buildEncodedPath('categories', topic.categorySlug))
                 : undefined,
             }
           : null,

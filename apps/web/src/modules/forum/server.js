@@ -86,7 +86,13 @@ export async function getCategoriesData(params = {}, pbnT = pbnRuntimeT) {
  */
 export async function getCategoryBySlug(slug, pbnT = pbnRuntimeT) {
   // 404 → null；429/5xx 上抛，避免假 404
-  return request(`/categories/${slug}`, undefined, pbnT);
+  let decoded = String(slug || '');
+  try {
+    if (/%[0-9A-Fa-f]{2}/.test(decoded)) decoded = decodeURIComponent(decoded);
+  } catch {
+    /* keep raw */
+  }
+  return request(`/categories/${encodeURIComponent(decoded)}`, undefined, pbnT);
 }
 
 /**
@@ -168,7 +174,14 @@ export async function getPostsData(topicId, page = 1, limit = 20, pbnT = pbnRunt
  */
 export async function getTagData(slug, pbnT = pbnRuntimeT) {
   // 404 → null；429/5xx 上抛，避免假 404
-  return request(`/tags/${slug}`, undefined, pbnT);
+  // Encode once so unicode slugs (đ) and pre-encoded params both resolve.
+  let decoded = String(slug || '');
+  try {
+    if (/%[0-9A-Fa-f]{2}/.test(decoded)) decoded = decodeURIComponent(decoded);
+  } catch {
+    /* keep raw */
+  }
+  return request(`/tags/${encodeURIComponent(decoded)}`, undefined, pbnT);
 }
 
 /**

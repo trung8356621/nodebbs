@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { MessageSquare, Eye, Lock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PinnedBadge, SeoActiveBadge, SeoActiveFrame, useSeoActive } from '@/modules/forum/components/topic/SeoActiveMark';
+import { buildEncodedPath } from '@/lib/seo-path';
 export default function TopicCard({
   topic,
   sort = 'latest'
@@ -52,7 +53,7 @@ export default function TopicCard({
           </Link>
           {topic.categoryName && <>
               <span className='text-border/60'>/</span>
-              <Link href={`/categories/${topic.categorySlug}`} className='hover:text-primary transition-colors pointer-events-auto'>
+              <Link href={buildEncodedPath('categories', topic.categorySlug)} className='hover:text-primary transition-colors pointer-events-auto'>
                 {topic.categoryName}
               </Link>
             </>}

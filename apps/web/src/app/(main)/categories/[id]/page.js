@@ -2,7 +2,7 @@ import { getPbnTranslations } from "@/i18n/server";
 import { notFound } from 'next/navigation';
 import { getCategoryBySlug, getTopicsData } from '@/modules/forum/server';
 import { CategoryView } from '@/modules/forum/ui';
-import { applyCanonical, applyOgImage, toAbsoluteUrl } from '@/lib/server/seo';
+import { applyCanonical, applyOgImage, buildEncodedPath, decodePathSegment, toAbsoluteUrl } from '@/lib/server/seo';
 import { getSiteInfo } from '@/lib/server/layout';
 import { JsonLd } from '@/components/seo/JsonLd';
 
@@ -13,8 +13,9 @@ export async function generateMetadata({
 }) {
   const pbnT = await getPbnTranslations();
   const {
-    id: slug
+    id: rawSlug
   } = await params;
+  const slug = decodePathSegment(rawSlug);
   const resolvedSearchParams = await searchParams;
   const page = parseInt(resolvedSearchParams?.p, 10) || 1;
   const sort = resolvedSearchParams?.sort || 'latest';
@@ -36,7 +37,7 @@ export async function generateMetadata({
       siteName,
     }
   };
-  applyOgImage(metadata, { siteUrl, siteLogo, alt: siteName || category.name });
+  await applyOgImage(metadata, { siteUrl, siteLogo, alt: siteName || category.name });
   await applyCanonical(metadata, {
     path: `/categories/${slug}`,
     page,
@@ -53,8 +54,9 @@ export default async function CategoryPage({
 }) {
   const pbnT = await getPbnTranslations();
   const {
-    id: slug
+    id: rawSlug
   } = await params;
+  const slug = decodePathSegment(rawSlug);
   const resolvedParams = await searchParams;
   const page = parseInt(resolvedParams.p) || 1;
   const sort = resolvedParams.sort || 'latest';
@@ -87,7 +89,7 @@ export default async function CategoryPage({
         '@type': 'ListItem',
         position: 2,
         name: category.name,
-        item: toAbsoluteUrl(siteUrl, `/categories/${slug}`),
+        item: toAbsoluteUrl(siteUrl, buildEncodedPath('categories', slug)),
       },
     ],
   };

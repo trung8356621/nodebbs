@@ -3,6 +3,7 @@ import Link from '@/components/common/Link';
 import Time from '@/components/common/Time';
 import { FolderKanban, MessageSquare, CornerDownRight } from 'lucide-react';
 import SidebarLayout from '../layouts/SidebarLayout';
+import { buildEncodedPath } from '@/lib/seo-path';
 
 /**
  * 分类列表页（版块导航）
@@ -39,7 +40,7 @@ function CategoryCard({
     }} />
 
       {/* 主体：版块名 + 描述（左） / 统计（右），整块跳转版块 */}
-      <Link href={`/categories/${category.slug}`} className='group block'>
+      <Link href={buildEncodedPath('categories', category.slug)} className='group block'>
         <div className='flex items-start justify-between gap-4'>
           <div className='min-w-0'>
             <h2 className='text-base font-semibold text-foreground group-hover:text-primary transition-colors truncate'>
@@ -59,7 +60,7 @@ function CategoryCard({
       {subcategories.length > 0 && <div className='mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs'>
           <span className='inline-flex items-center gap-1 text-muted-foreground/70'>
             <CornerDownRight className='w-3 h-3' />{pbnT("m2459")}</span>
-          {subcategories.map(sub => <Link key={sub.id} href={`/categories/${sub.slug}`} className='text-muted-foreground hover:text-primary transition-colors'>
+          {subcategories.map(sub => <Link key={sub.id} href={buildEncodedPath('categories', sub.slug)} className='text-muted-foreground hover:text-primary transition-colors'>
               {sub.name}
               {sub.totalTopics > 0 && <span className='ml-1 text-muted-foreground/50 tabular-nums'>{sub.totalTopics}</span>}
             </Link>)}

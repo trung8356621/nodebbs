@@ -1,7 +1,7 @@
 import db from '#core/db/index.js';
 import { categories, topics } from '#modules/forum/db/schema.js';
 import { eq, sql, desc, isNull, like, and, or, count, inArray } from 'drizzle-orm';
-import { generateSlug } from '#core/utils/slug.js';
+import { generateSlug, normalizeSlugParam } from '#core/utils/slug.js';
 
 export default async function categoryRoutes(fastify, options) {
   // 批量更新分类排序（仅管理员）
@@ -136,6 +136,13 @@ export default async function categoryRoutes(fastify, options) {
       allCategories = allCategories.filter(cat => allowedCategoryIds.includes(cat.id));
     }
 
+    // Public listing stats: approved + not deleted only (hide pending/rejected/soft-deleted).
+    const publicTopicWhere = (categoryId) => and(
+      eq(topics.categoryId, categoryId),
+      eq(topics.isDeleted, false),
+      eq(topics.approvalStatus, 'approved'),
+    );
+
     // 获取话题统计信息
     const categoriesWithStats = await Promise.all(
       allCategories.map(async (category) => {
@@ -143,10 +150,7 @@ export default async function categoryRoutes(fastify, options) {
         const [topicCount] = await db
           .select({ count: count() })
           .from(topics)
-          .where(and(
-            eq(topics.categoryId, category.id),
-            eq(topics.isDeleted, false)
-          ));
+          .where(publicTopicWhere(category.id));
 
         // 获取总回复数和总浏览数
         const [stats] = await db
@@ -155,10 +159,7 @@ export default async function categoryRoutes(fastify, options) {
             viewCount: sql`COALESCE(SUM(${topics.viewCount}), 0)`
           })
           .from(topics)
-          .where(and(
-            eq(topics.categoryId, category.id),
-            eq(topics.isDeleted, false)
-          ));
+          .where(publicTopicWhere(category.id));
 
         // 获取最新话题
         const [latestTopic] = await db
@@ -170,10 +171,7 @@ export default async function categoryRoutes(fastify, options) {
             updatedAt: topics.updatedAt
           })
           .from(topics)
-          .where(and(
-            eq(topics.categoryId, category.id),
-            eq(topics.isDeleted, false)
-          ))
+          .where(publicTopicWhere(category.id))
           .orderBy(desc(topics.updatedAt))
           .limit(1);
 
@@ -208,8 +206,9 @@ export default async function categoryRoutes(fastify, options) {
   }, async (request, reply) => {
     const { slug } = request.params;
     const { user } = request;
+    const normalizedSlug = normalizeSlugParam(slug);
 
-    const [category] = await db.select().from(categories).where(eq(categories.slug, slug)).limit(1);
+    const [category] = await db.select().from(categories).where(eq(categories.slug, normalizedSlug)).limit(1);
 
     if (!category) {
       return reply.code(404).send({ error: '分类不存在' });
@@ -225,11 +224,15 @@ export default async function categoryRoutes(fastify, options) {
       return reply.code(404).send({ error: '分类不存在' });
     }
 
-    // 获取话题数量
-    const [{count: topicCount}] = await db
+    // 获取公开话题数量（approved + not deleted）
+    const [{ count: topicCount }] = await db
       .select({ count: count() })
       .from(topics)
-      .where(eq(topics.categoryId, category.id));
+      .where(and(
+        eq(topics.categoryId, category.id),
+        eq(topics.isDeleted, false),
+        eq(topics.approvalStatus, 'approved'),
+      ));
 
     // 获取子分类
     const subcategories = await db

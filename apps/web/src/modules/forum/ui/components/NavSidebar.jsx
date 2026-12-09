@@ -6,6 +6,7 @@ import { Home, ChartBarBig, MessageCircle, Hash } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePathname } from 'next/navigation';
 import StickySidebar from '@/components/common/StickySidebar';
+import { buildEncodedPath } from '@/lib/seo-path';
 
 /**
  * 左侧导航
@@ -36,7 +37,7 @@ export default function NavSidebar({
     label: pbnT("m64"),
     icon: ChartBarBig
   }, ...categories.map(cat => ({
-    href: `/categories/${cat.slug}`,
+    href: buildEncodedPath('categories', cat.slug),
     label: cat.name,
     icon: Hash,
     color: cat.color
