@@ -1,11 +1,16 @@
 import { request, getCurrentUser } from '@/lib/server/api';
 import { getDefaultCurrencyName } from '@/extensions/ledger/server';
 import { RankView } from '@/modules/forum/ui';
+import { applyCanonical } from '@/lib/server/seo';
 
-export const metadata = {
-  title: '排行榜',
-  description: '查看社区活跃用户和财富榜单。',
-};
+export async function generateMetadata() {
+  const metadata = {
+    title: '排行榜',
+    description: '查看社区活跃用户和财富榜单。',
+  };
+  await applyCanonical(metadata, { path: '/rank' });
+  return metadata;
+}
 
 export default async function RankPage({ searchParams }) {
   const { type } = await searchParams;

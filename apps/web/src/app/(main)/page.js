@@ -1,5 +1,6 @@
 import { getTopicsData } from '@/modules/forum/server';
 import { HomeView } from '@/modules/forum/ui';
+import { applyCanonical } from '@/lib/server/seo';
 
 // 页面标题映射
 const PAGE_OPTS = {
@@ -25,14 +26,24 @@ const PAGE_OPTS = {
 export async function generateMetadata({ searchParams }) {
   const resolvedParams = await searchParams;
   const sort = resolvedParams.sort || 'latest';
+  const page = parseInt(resolvedParams.p, 10) || 1;
   const { title } = PAGE_OPTS[sort] || PAGE_OPTS.latest;
 
-  return {
+  const metadata = {
     openGraph: {
       title,
       type: 'website',
     },
   };
+
+  // Page 1 of default sort → `/`; other sorts / pages are self-canonical (not forced to home).
+  await applyCanonical(metadata, {
+    path: '/',
+    page,
+    query: sort !== 'latest' ? { sort } : undefined,
+  });
+
+  return metadata;
 }
 
 // 主页面组件（服务端组件）

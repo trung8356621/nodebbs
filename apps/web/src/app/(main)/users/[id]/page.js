@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { getUserData, getUserTopics, getUserPosts } from '@/lib/server/users';
 import { UserView } from '@/modules/forum/ui';
+import { applyCanonical } from '@/lib/server/seo';
 
 // 生成页面元数据（SEO优化）
 export async function generateMetadata({ params }) {
@@ -10,10 +11,11 @@ export async function generateMetadata({ params }) {
   if (!user) {
     return {
       title: '用户不存在',
+      robots: { index: false, follow: false },
     };
   }
 
-  return {
+  const metadata = {
     title: `${user.name || user.username} - 用户主页`,
     description: `查看 ${user.name || user.username} 的个人主页，包括发布的话题和参与的回复。`,
     openGraph: {
@@ -22,6 +24,9 @@ export async function generateMetadata({ params }) {
       type: 'profile',
     },
   };
+
+  await applyCanonical(metadata, { path: `/users/${id}` });
+  return metadata;
 }
 
 // 主页面组件（服务端组件）

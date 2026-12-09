@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { fetchData, rethrowIfRateLimit } from '@/lib/server/api';
 import { DEFAULT_CURRENCY_CODE } from './constants';
 
@@ -10,14 +11,15 @@ import { DEFAULT_CURRENCY_CODE } from './constants';
 
 /**
  * 获取活跃货币列表 (Server Side)
+ * Public read-only — safe to dedupe per React request (layout + rewards share one call).
  * @returns {Promise<Array>}
  */
-export async function getActiveCurrencies() {
+export const getActiveCurrencies = cache(async () => {
     return fetchData('/ledger/active-currencies', {
         fallback: [],
         select: (data) => (Array.isArray(data) ? data : []),
     });
-}
+});
 
 /**
  * 获取默认货币名称 (Server Side)

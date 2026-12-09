@@ -1,19 +1,24 @@
 import { notFound } from 'next/navigation';
 import { getCategoryBySlug, getTopicsData } from '@/modules/forum/server';
 import { CategoryView } from '@/modules/forum/ui';
+import { applyCanonical } from '@/lib/server/seo';
 
 // 生成页面元数据
-export async function generateMetadata({ params }) {
+export async function generateMetadata({ params, searchParams }) {
   const { id: slug } = await params;
+  const resolvedParams = await searchParams;
+  const page = parseInt(resolvedParams?.p, 10) || 1;
+  const sort = resolvedParams?.sort || 'latest';
   const category = await getCategoryBySlug(slug);
 
   if (!category) {
     return {
       title: '分类不存在',
+      robots: { index: false, follow: false },
     };
   }
 
-  return {
+  const metadata = {
     title: `${category.name}`,
     description: category.description || `浏览${category.name}分类下的所有话题`,
     openGraph: {
@@ -22,6 +27,14 @@ export async function generateMetadata({ params }) {
       type: 'website',
     },
   };
+
+  await applyCanonical(metadata, {
+    path: `/categories/${slug}`,
+    page,
+    query: sort !== 'latest' ? { sort } : undefined,
+  });
+
+  return metadata;
 }
 
 export default async function CategoryPage({ params, searchParams }) {

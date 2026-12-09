@@ -1,5 +1,48 @@
 import fp from 'fastify-plugin';
 import rateLimit from '@fastify/rate-limit';
+import crypto from 'node:crypto';
+
+/**
+ * Public read-only shell endpoints hit heavily by Next.js SSR (generateMetadata +
+ * root layout) from a shared localhost IP. Skipping only these GETs keeps auth /
+ * payment / mutation endpoints under the normal limiter.
+ */
+const SSR_SHELL_ALLOWLIST = new Set([
+  'GET /api',
+  'GET /api/',
+  'GET /api/settings',
+]);
+
+/** Header carrying the shared SSR→API secret (must match web SSR_INTERNAL_SECRET). */
+const SSR_SECRET_HEADER = 'x-nodebbs-ssr';
+
+function isSsrShellAllowlisted(request) {
+  const method = String(request.method || 'GET').toUpperCase();
+  if (method !== 'GET') return false;
+  // onRequest runs before route match; use raw URL path (strip query).
+  const path = String(request.url || '').split('?')[0];
+  return SSR_SHELL_ALLOWLIST.has(`${method} ${path}`);
+}
+
+function timingSafeEqualString(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length || bufA.length === 0) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Verified Next.js SSR hop (server-to-server secret), not a client-spoofable IP/UA.
+ * Secret is never shipped to browsers; browser /api proxy traffic has no secret
+ * and stays on the normal guest/user buckets (including POST mutations).
+ */
+function isVerifiedSsrRequest(request) {
+  const expected = process.env.SSR_INTERNAL_SECRET || '';
+  if (!expected) return false;
+  const provided = request.headers[SSR_SECRET_HEADER];
+  return timingSafeEqualString(String(provided || ''), expected);
+}
 
 async function rateLimitPlugin(fastify, opts) {
   // 先尝试可选认证，以便限速器可以识别用户
@@ -22,6 +65,11 @@ async function rateLimitPlugin(fastify, opts) {
           return true;
         }
 
+        // Scoped bypass: SSR site shell only (not login/payment/mutations).
+        if (isSsrShellAllowlisted(request)) {
+          return true;
+        }
+
         if (!request.user?.id || !fastify.permission?.hasRole) return false;
         return await fastify.permission.hasRole(request.user.id, 'admin');
       } catch {
@@ -31,6 +79,13 @@ async function rateLimitPlugin(fastify, opts) {
     },
     max: async (request, key) => {
       try {
+        // Verified SSR read traffic: separate, higher ceiling so HTML crawls
+        // do not exhaust the guest IP bucket (still rate-limited, not unlimited).
+        if (typeof key === 'string' && key.startsWith('ssr:')) {
+          const ssrMax = parseInt(process.env.SSR_RATE_LIMIT_MAX || '3000', 10);
+          return Number.isFinite(ssrMax) && ssrMax > 0 ? ssrMax : 3000;
+        }
+
         // 获取基础限制
         const maxRequests = await fastify.settings.get('rate_limit_max_requests', 100);
 
@@ -54,6 +109,10 @@ async function rateLimitPlugin(fastify, opts) {
       }
     },
     keyGenerator: (request) => {
+      // Verified SSR first — do not share guest IP:127.0.0.1 quota with HTML crawls.
+      if (isVerifiedSsrRequest(request)) {
+        return 'ssr:internal';
+      }
       // 使用用户 ID 或 IP 作为限速键
       return request.user?.id ? `user:${request.user.id}` : `ip:${request.ip}`;
     },

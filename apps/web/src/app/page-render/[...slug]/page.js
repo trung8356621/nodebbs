@@ -17,13 +17,10 @@ export async function generateMetadata({ params }) {
   }
 
   const slug = joinSlugSegments(resolvedParams.slug);
-
-  return {
-    title: page.title,
-    alternates: {
-      canonical: `/${slug}`,
-    },
-  };
+  const { applyCanonical } = await import('@/lib/server/seo');
+  const metadata = { title: page.title };
+  await applyCanonical(metadata, { path: `/${slug}` });
+  return metadata;
 }
 
 export default async function InternalPageRender({ params }) {

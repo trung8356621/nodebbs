@@ -5,8 +5,9 @@ import { getSiteInfo } from './layout';
 const SHARD_CHUNK = 10000;
 
 // ---- 公开站点 base URL ----
-// 优先 site_url 设置；未配置时回退到请求头 host + x-forwarded-proto。
-// sitemap 必须使用绝对 URL，因此回退很关键。
+// Prefer configured site_url (same source as canonical / og:url).
+// Host header is a last-resort fallback for sitemap XML only when site_url is
+// unset — never used for HTML canonical tags (see lib/server/seo.js).
 export async function getPublicBaseUrl() {
   const { siteUrl } = await getSiteInfo();
   if (siteUrl) return siteUrl;
@@ -24,9 +25,10 @@ export async function getPublicBaseUrl() {
 // ---- 匿名（不带 cookie）调用 API，强制 guest 视角 ----
 async function sitemapApi(endpoint) {
   try {
-    const res = await fetch(`${getApiBaseUrl()}${endpoint}`, {
-      headers: { 'Content-Type': 'application/json' },
-    });
+    const headers = { 'Content-Type': 'application/json' };
+    const ssrSecret = process.env.SSR_INTERNAL_SECRET || '';
+    if (ssrSecret) headers['x-nodebbs-ssr'] = ssrSecret;
+    const res = await fetch(`${getApiBaseUrl()}${endpoint}`, { headers });
     if (!res.ok) return null;
     return await res.json();
   } catch {

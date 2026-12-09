@@ -19,6 +19,14 @@ export const getApiInfo = cache(async () => {
   return await request('/');
 });
 
+/**
+ * Deduped per React request — generateMetadata + getLayoutData + getSiteInfo
+ * must share one /settings round-trip (no retry storm).
+ */
+export const getCachedSettings = cache(async () => {
+  return await request('/settings');
+});
+
 // ============ 主函数 ============
 
 /**
@@ -37,10 +45,11 @@ export async function getLayoutData() {
     return null;
   };
 
+  const { getActiveCurrencies } = await import('@/extensions/ledger/server');
   const [settings, apiInfo, currenciesData] = await Promise.all([
-    request('/settings').catch(swallow('/settings')),
+    getCachedSettings().catch(swallow('/settings')),
     getApiInfo().catch(swallow('/')),
-    request('/ledger/active-currencies').catch(swallow('/ledger/active-currencies')),
+    getActiveCurrencies().catch(swallow('/ledger/active-currencies')),
   ]);
 
   const activeCurrencies = Array.isArray(currenciesData) ? currenciesData : [];
@@ -54,6 +63,8 @@ export async function getLayoutData() {
 /**
  * 生成 RootLayout 的 Metadata
  * 包含完整的 SEO 优化：Open Graph、Twitter Cards 等
+ *
+ * On API 429/5xx/network failure: return safe fallback metadata once — no retries.
  */
 export async function getLayoutMetadata() {
   let siteName = DEFAULT_SITE_NAME;
@@ -65,7 +76,7 @@ export async function getLayoutMetadata() {
   let siteUrl = '';
 
   try {
-    const settings = await request('/settings');
+    const settings = await getCachedSettings();
     if (settings?.site_name?.value) {
       siteName = settings.site_name.value;
     }
@@ -88,7 +99,11 @@ export async function getLayoutMetadata() {
       siteUrl = settings.site_url.value.replace(/\/+$/, '');
     }
   } catch (error) {
-    console.error('Error fetching settings for metadata:', error);
+    console.error('Error fetching settings for metadata:', {
+      status: error?.status,
+      message: error?.message,
+      resetTime: error?.resetTime,
+    });
   }
 
   // 生成社交分享图片的绝对 URL
@@ -134,11 +149,11 @@ export async function getLayoutMetadata() {
     metadata.keywords = siteKeywords.split(',').map((k) => k.trim());
   }
 
-  // 有 siteUrl 时才添加 URL 相关配置
+  // 有 siteUrl 时设置 metadataBase / 默认 OG 图。
+  // 不要在根 layout 写死 canonical '/' —— 子页面会继承并污染整站 SEO。
+  // 各公开页自行通过 applyCanonical() 声明准确的 canonical + og:url。
   if (siteUrl) {
     metadata.metadataBase = new URL(siteUrl);
-    metadata.alternates = { canonical: '/' };
-    metadata.openGraph.url = siteUrl;
     metadata.openGraph.images = [{ url: ogImageUrl, alt: siteName }];
     metadata.twitter.card = 'summary_large_image';
     metadata.twitter.images = [ogImageUrl];
@@ -158,7 +173,7 @@ export async function getSiteInfo() {
   let siteLogo = DEFAULT_SITE_LOGO;
 
   try {
-    const settings = await request('/settings');
+    const settings = await getCachedSettings();
     if (settings?.site_name?.value) {
       siteName = settings.site_name.value;
     }
@@ -169,7 +184,11 @@ export async function getSiteInfo() {
       siteLogo = settings.site_logo.value;
     }
   } catch (error) {
-    console.error('Error fetching site info:', error);
+    console.error('Error fetching site info:', {
+      status: error?.status,
+      message: error?.message,
+      resetTime: error?.resetTime,
+    });
   }
 
   return { siteName, siteUrl, siteLogo };
