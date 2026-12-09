@@ -34,14 +34,16 @@ function timingSafeEqualString(a, b) {
 
 /**
  * Verified Next.js SSR hop (server-to-server secret), not a client-spoofable IP/UA.
- * Secret is never shipped to browsers; browser /api proxy traffic has no secret
- * and stays on the normal guest/user buckets (including POST mutations).
+ * Secret is never shipped to browsers; apps/web proxy.js strips this header on
+ * /api rewrites so browser-forged values cannot enter the SSR bucket.
+ * Wrong/missing secret → normal guest/user IP keys (no RBAC change; auth unchanged).
  */
 function isVerifiedSsrRequest(request) {
   const expected = process.env.SSR_INTERNAL_SECRET || '';
   if (!expected) return false;
   const provided = request.headers[SSR_SECRET_HEADER];
-  return timingSafeEqualString(String(provided || ''), expected);
+  if (provided == null || provided === '') return false;
+  return timingSafeEqualString(String(provided), expected);
 }
 
 async function rateLimitPlugin(fastify, opts) {

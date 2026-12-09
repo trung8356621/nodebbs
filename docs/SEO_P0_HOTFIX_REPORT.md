@@ -1,7 +1,8 @@
 # P0 SEO Indexing Hotfix — Root Cause Report
 
 Branch: `fix/seo-canonical-ssr-rate-limit`  
-Date: 2026-12-09  
+PR: https://github.com/trung8356621/nodebbs/pull/2  
+Date: 2026-12-09 (updated follow-up)  
 Production observed: https://cholinktonghop.com  
 
 ## Summary
@@ -10,6 +11,13 @@ Two independent P0 defects were fixed:
 
 1. **Canonical inheritance** — root layout forced `canonical: '/'`, so public pages (about, topics, …) inherited the homepage canonical.
 2. **SSR rate-limit collapse** — Next.js SSR called the API from a shared loopback IP under the guest 100/min bucket; ~7 API calls per HTML page exhausted the limit around crawl page ~9–14, surfacing as HTML 500 / rate-limit UI / noindex behavior.
+
+Follow-up on PR #2 (this update):
+
+- Hardened `SSR_INTERNAL_SECRET` (proxy strip, security evidence).
+- Fixed missing-topic soft-200 → real **HTTP 404** on production build (layout check outside `loading.js`).
+- Completed auth/forum smoke + Agent contract impact note.
+- Expanded VPS `SSR_INTERNAL_SECRET` configuration steps.
 
 ---
 
@@ -61,35 +69,84 @@ One canonical tag per page; no homepage leak on child routes.
 1. Fastify global rate limit default **100 req / 60s** per guest key `ip:${request.ip}`.
 2. Web SSR uses `SERVER_API_URL` → API on loopback; `lib/server/api.js` did **not** forward client IP and did **not** identify SSR.
 3. Therefore every crawler HTML hit consumed the **same** `ip:127.0.0.1` (or shared egress) guest bucket.
-4. Per topic HTML ≈ **7+** non-allowlisted API calls historically (settings may be duplicated; topic; posts; featured categories; ledger currencies ×2; optional rewards POST). Only `GET /api` + `GET /api/settings` were allowlisted.
+4. Per topic HTML ≈ **7+** non-allowlisted API calls historically. Only `GET /api` + `GET /api/settings` were allowlisted.
 5. Math: `100 / 7 ≈ 14` pages/min → failure near page 9–14 at 1 HTML/sec matches the 07–09/12/2026 production symptom.
-6. On API 429, SSR throws into App Router `error.js` → **HTML 500** + rate-limit UI (crawlers treat as error / noindex). Next.js RSC **cannot** set HTTP 429 from an error boundary (framework limitation).
+6. On API 429, SSR throws into App Router `error.js` → **HTML 500** + rate-limit UI. Next.js RSC **cannot** set HTTP 429 from an error boundary (framework limitation).
 
-**Not confirmed from VPS logs** (agent has no production SSH): exact `request.ip` values, `TRUSTED_PROXIES` / `trustProxy: true` behavior behind nginx, or whether multiple Node workers shared one counter. Local reproduction + code path are sufficient for the shared-SSR-IP mechanism.
-
-### Local reproduction (before-style)
-
-- Direct API without SSR secret: **101st** request → HTTP **429** + `Retry-After` (guest max 100).
-- Model: ~7 calls/page → limit around page 14.
+**Not confirmed from VPS logs** (agent has no production SSH): exact `request.ip` values, nginx/`trustProxy` behavior, or multi-replica Redis counters.
 
 ### Fix
 
-1. **Separate SSR quota** — shared secret `SSR_INTERNAL_SECRET` (web → API header `x-nodebbs-ssr`, timing-safe compare). Verified SSR traffic uses key `ssr:internal` with `SSR_RATE_LIMIT_MAX` (default **3000**/window). Browser `/api` proxy traffic has **no** secret → remains on guest/user buckets. Not UA-based; not client-spoofable IP trust.
-2. **Dedup public SSR reads** — `getCachedSettings`, `getActiveCurrencies` (React `cache`), `getFeaturedCategories`, cached `getTopicData` / `getCategoryBySlug` / `getTagData`.
-3. **Critical resources use `request()`** — topic/category/tag detail no longer use `fetchData` fallback null on 5xx (avoids false 404 on temporary API errors). 429 still surfaces to `RateLimitView`.
-4. **Explicit HTML 429 route** — `GET /too-many-requests` returns **429** + `Retry-After` + `noindex` (for operators/clients). RSC error-boundary path remains framework-limited to 500 when SSR bucket is truly exhausted.
+1. **Separate SSR quota** — shared secret `SSR_INTERNAL_SECRET` (web → API header `x-nodebbs-ssr`, timing-safe compare). Key `ssr:internal` with `SSR_RATE_LIMIT_MAX` (default **3000**/window).
+2. **Proxy strip** — `apps/web/src/proxy.js` deletes `x-nodebbs-ssr` on browser→`/api` rewrites so clients cannot forge the SSR bucket. Real SSR calls `SERVER_API_URL` directly and never uses this rewrite.
+3. **Dedup public SSR reads** — `getCachedSettings`, `getActiveCurrencies`, `getFeaturedCategories`, cached topic/category/tag getters.
+4. **Critical resources use `request()`** — no false 404 on temporary 5xx via `fetchData` fallback.
+5. **`GET /too-many-requests`** — explicit HTML **429** + `Retry-After` + `noindex`.
 
-### Local evidence (after)
+### Security review (`SSR_INTERNAL_SECRET`) — PASS locally
 
 | Check | Result |
 |-------|--------|
-| SSR bucket limit | 3000; guest bucket 100 (separate) |
-| Approx API calls / topic HTML | ~4 (SSR remaining delta) |
-| Guest IP unaffected by HTML SSR | yes |
-| Crawl 60 topics @ 1 HTML/s | **0 failures**; status 200; correct canonical; no rate-limit UI / noindex |
-| True API over-limit | 429 after ~101 req; `Retry-After` present |
-| `/too-many-requests` | HTTP 429 |
-| Concurrent 10 anonymous topic fetches | all 200 |
+| Secret only in server env / `lib/server/*` (not `NEXT_PUBLIC_*`, not client `lib/api.js`) | PASS |
+| Valid secret → rate limit **3000** (`ssr:internal`) | PASS |
+| Wrong secret → guest limit **100** | PASS |
+| Missing secret → guest limit **100** | PASS |
+| Forged secret via Next `/api` proxy → still guest **100** (header stripped) | PASS |
+| Secret alone cannot create topic (still **401**) | PASS |
+| Secret does not alter RBAC / admin allowList | PASS (allowList unchanged: settings shell + admin role only) |
+
+Script: `scripts/ssr-secret-security.mjs`.
+
+---
+
+## Missing topic HTTP status
+
+### Root cause of soft-200
+
+`apps/web/src/app/(main)/topic/[id]/loading.js` starts App Router streaming with **HTTP 200** before `page.js` can call `notFound()`. Next then streams the not-found UI + `noindex` (soft 404). Category had no `loading.js` → real 404. Live production previously returned **500** for missing topics (pre-existing; separate from canonical).
+
+### Fix (minimal)
+
+Added `topic/[id]/layout.js` existence check via `getTopicData` + `notFound()`. Segment **layout is outside** the `loading.js` Suspense boundary, so status is set before streaming starts.
+
+### Evidence (after)
+
+| Environment | `/topic/999999` | `/topic/1` |
+|-------------|-----------------|------------|
+| Turbopack dev | **404** + `noindex`, no canonical | 200 + correct canonical |
+| `next build` + `next start` :3101 (Googlebot UA) | **404** + `noindex` | 200 + `https://example.test/topic/1` |
+
+If a future change reintroduces a parent `loading.js`/`Suspense` above the check, soft-200 can return — keep existence checks in layout (or Proxy), not only in `page.js`.
+
+---
+
+## Smoke: login / register / create / reply / ACL
+
+Script: `scripts/smoke-auth-forum.mjs` (local API, captcha disabled).
+
+| Step | Result |
+|------|--------|
+| Register | 200 + `auth_token` |
+| Login | 200 + `auth_token` |
+| `GET /api/auth/me` | 200 |
+| Create topic | 200 (topic id allocated) |
+| Reply | 200 |
+| Anonymous create | **401** |
+| Create with SSR secret only (no auth) | **401** |
+| Guest read public topic | 200 |
+
+**PASS** overall.
+
+UI browser walkthrough of `/auth/login` forms was not repeated beyond API-level smoke; cookies/RBAC paths above cover the same backends used by the UI.
+
+---
+
+## Agent REST / MCP
+
+- This PR targets **`main`**. Agent REST/MCP code is **not present** on this branch (it lives on other worktrees such as `chore/pbn-phase1-5-i18n`).
+- Diff does **not** add/remove/change Agent routes, MCP tools, or OpenAPI agent contracts.
+- `rateLimit.js` on `main` historically had **no** `agent:` key path; this PR also does not add one.
+- **Follow-up when Agent lands on main:** re-merge `agent:${keyId}` into `keyGenerator` (and optional auth hook) so Agent tokens are not collapsed into guest IP buckets. That is an Agent-branch merge concern, not a regression from this hotfix.
 
 ---
 
@@ -100,14 +157,15 @@ One canonical tag per page; no homepage leak on child routes.
 | Canonical on home/about/category/tag/≥10 topics | PASS (local) |
 | No homepage canonical leak | PASS |
 | Pagination self-canonical | PASS |
-| Sitemap URLs use `site_url` when set | PASS (unchanged source; base helper documented) |
-| Crawl 60 @ 1/s no false 500/noindex | PASS |
+| Crawl 60 topics @ 1/s no false 500/noindex | PASS |
 | Multi anonymous concurrent | PASS |
 | True rate limit → 429 | PASS (API + `/too-many-requests`) |
-| Missing topic UX | Renders not-found + `noindex`; **HTTP status quirk** — local turbopack returns **200** for topic `notFound()` while category `notFound()` returns **404**. Production currently returns **500** for missing topic (pre-existing; not introduced here). Needs VPS follow-up. |
-| Private pages stay noindex | PASS (`/dashboard`, `/profile`) |
-| Production build | PASS (`pnpm build` web) |
-| Login/register/create/reply | Not fully E2E’d in this pass (seed admin created; no UI regression intended). Recommend smoke on staging. |
+| Missing topic → real HTTP 404 | PASS (dev + production build) |
+| Private pages stay noindex | PASS |
+| Production web build | PASS |
+| Login/register/create/reply/ACL | PASS (API smoke) |
+| SSR secret security | PASS |
+| Agent REST/MCP contracts | N/A on this base; unchanged by diff |
 
 ---
 
@@ -118,11 +176,13 @@ One canonical tag per page; no homepage leak on child routes.
 - `apps/web/src/lib/server/layout.js`
 - `apps/web/src/lib/server/api.js`
 - `apps/web/src/lib/server/sitemap.js`
+- `apps/web/src/proxy.js` — strip `x-nodebbs-ssr` on `/api` rewrite
 - `apps/web/src/extensions/ledger/server.js`
 - `apps/web/src/modules/forum/server.js`
 - `apps/web/src/modules/forum/ui/layouts/PageLayout.jsx`
 - `apps/web/src/app/(main)/page.js`
 - `apps/web/src/app/(main)/topic/[id]/page.js`
+- `apps/web/src/app/(main)/topic/[id]/layout.js` **(new)** — 404 before stream
 - `apps/web/src/app/(main)/topic/[id]/not-found.js`
 - `apps/web/src/app/(main)/categories/page.js`
 - `apps/web/src/app/(main)/categories/[id]/page.js`
@@ -139,20 +199,59 @@ One canonical tag per page; no homepage leak on child routes.
 - `apps/api/src/plugins/rateLimit.js`
 - `apps/api/.env.example`
 
-### Docs / scripts (dev evidence; optional to keep)
+### Docs / scripts
 - `docs/SEO_P0_HOTFIX_REPORT.md`
-- `scripts/seo-acceptance.mjs`, `measure-ssr-api.mjs`, `quick-canonical-check.mjs`, …
+- `scripts/seo-acceptance.mjs`, `measure-ssr-api.mjs`, `ssr-secret-security.mjs`, `smoke-auth-forum.mjs`, …
 
 ---
 
-## Production configuration to verify on VPS
+## Production / VPS configuration (`SSR_INTERNAL_SECRET`)
 
-1. Set **identical** `SSR_INTERNAL_SECRET` on **api** and **web** (long random; never `NEXT_PUBLIC_*`).
-2. Optional: `SSR_RATE_LIMIT_MAX=3000` (or tuned to crawl budget).
-3. Confirm `site_url` = `https://cholinktonghop.com` (no trailing slash).
-4. Review `trustProxy: true` in `apps/api/src/app.js` — currently trusts all `X-Forwarded-For`. Prefer allowlisting nginx/docker IPs via a future `TRUSTED_PROXIES` hardening (out of minimal hotfix scope but recommended).
-5. After deploy: re-fetch raw HTML for `/`, `/about`, 10 sitemap topics; run a gentle 60-URL crawl; confirm API 429 still works for abusive guest IPs **without** the SSR secret.
-6. Investigate missing-topic **HTTP status** (prod 500 vs expected 404) separately.
+Cholinktonghop VPS runs API + Web (PM2 via `ecosystem.config.cjs` + `dotenvx`, and/or Docker images). Secret must be available at **runtime** on **both** processes.
+
+### Generate
+
+```bash
+openssl rand -hex 32
+```
+
+### Set (identical value on both apps)
+
+**PM2 / dotenvx (typical for this repo):**
+
+1. `apps/api/.env` (or the VPS env file dotenvx loads for API):
+   ```
+   SSR_INTERNAL_SECRET=<same>
+   SSR_RATE_LIMIT_MAX=3000
+   ```
+2. `apps/web/.env` (or web runtime env):
+   ```
+   SSR_INTERNAL_SECRET=<same>
+   SERVER_API_URL=http://127.0.0.1:7100   # or internal docker DNS
+   ```
+3. Restart **both** `*-api` and `*-dash` PM2 apps after editing env.
+4. Never use `NEXT_PUBLIC_SSR_INTERNAL_SECRET` (would leak to the browser bundle).
+
+**Docker:** inject the same env into both containers (compose `environment:` / secrets). Web must reach API over the internal network (`SERVER_API_URL`), not only via public `/api` proxy, for SSR secret headers to apply.
+
+### Verify on VPS after deploy
+
+```bash
+# SSR bucket (limit should be ~3000)
+curl -sI -H "x-nodebbs-ssr: $SSR_INTERNAL_SECRET" http://127.0.0.1:7100/api/topics/1 | grep -i ratelimit
+
+# Guest / forged via public site proxy (limit should stay ~100)
+curl -sI -H "x-nodebbs-ssr: $SSR_INTERNAL_SECRET" https://cholinktonghop.com/api/topics/1 | grep -i ratelimit
+
+# Missing topic must be 404
+curl -sI https://cholinktonghop.com/topic/999999999 | head -n1
+```
+
+Also confirm `site_url=https://cholinktonghop.com` in admin settings.
+
+### Still recommended (out of this hotfix)
+
+- Harden `trustProxy: true` in `apps/api/src/app.js` to an allowlist of nginx/docker IPs.
 
 ---
 
@@ -160,7 +259,7 @@ One canonical tag per page; no homepage leak on child routes.
 
 1. Revert the PR / deploy previous web+api images.
 2. Remove `SSR_INTERNAL_SECRET` / `SSR_RATE_LIMIT_MAX` from env if added (optional; unused secret is harmless).
-3. No DB migrations were involved — no schema rollback.
+3. No DB migrations — no schema rollback.
 
 ---
 
