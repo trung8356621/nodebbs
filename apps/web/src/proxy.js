@@ -17,11 +17,16 @@ export function proxy(request) {
     // 构建目标 URL
     const destinationUrl = new URL(pathname, apiUrl);
     destinationUrl.search = request.nextUrl.search;
-    
-    // console.log(`[Proxy] ${pathname} -> ${destinationUrl.toString()}`);
-    // console.log(`[Proxy] DEBUG: SERVER_API_URL=${apiUrl}, Proxy Target=${destinationUrl.toString()}`);
 
-    return NextResponse.rewrite(destinationUrl);
+    // Strip SSR hop secret from browser→proxy traffic. Real SSR calls API via
+    // SERVER_API_URL directly (lib/server/api.js) and never goes through this rewrite.
+    // Without this, a client could forge x-nodebbs-ssr and share the SSR rate bucket.
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.delete('x-nodebbs-ssr');
+
+    return NextResponse.rewrite(destinationUrl, {
+      request: { headers: requestHeaders },
+    });
   }
   
   return NextResponse.next();

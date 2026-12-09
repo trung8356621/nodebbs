@@ -1,21 +1,34 @@
 import { getTopicsData, getTagData } from '@/modules/forum/server';
 import { TagNotFoundView, TagView } from '@/modules/forum/ui';
+import { applyCanonical } from '@/lib/server/seo';
 
 // 生成页面元数据
-export async function generateMetadata({ params }) {
+export async function generateMetadata({ params, searchParams }) {
   const resolvedParams = await params;
+  const resolvedSearchParams = await searchParams;
+  const page = parseInt(resolvedSearchParams?.p, 10) || 1;
+  const sort = resolvedSearchParams?.sort || 'latest';
   const tag = await getTagData(resolvedParams.slug);
 
   if (!tag) {
     return {
       title: '标签不存在',
+      robots: { index: false, follow: false },
     };
   }
 
-  return {
+  const metadata = {
     title: `${tag.name} - 话题标签`,
     description: tag.description || `查看所有关于 ${tag.name} 的话题讨论`,
   };
+
+  await applyCanonical(metadata, {
+    path: `/tags/${resolvedParams.slug}`,
+    page,
+    query: sort !== 'latest' ? { sort } : undefined,
+  });
+
+  return metadata;
 }
 
 export default async function TagTopicListPage({ params, searchParams }) {

@@ -6,6 +6,11 @@ import { encodeRateLimitDigest } from '../rate-limit-error';
 // 默认超时时间（毫秒）
 const DEFAULT_TIMEOUT = 20000;
 
+/** Server-only shared secret so API can rate-limit SSR separately from guest IPs. */
+function getSsrInternalSecret() {
+  return process.env.SSR_INTERNAL_SECRET || '';
+}
+
 export const request = async (endpoint, options = {}) => {
   const baseURL = getApiBaseUrl();
   const url = `${baseURL}${endpoint}`;
@@ -14,6 +19,12 @@ export const request = async (endpoint, options = {}) => {
     'Content-Type': 'application/json',
     ...options.headers,
   };
+
+  // Mark this as Next.js SSR → API (never expose SSR_INTERNAL_SECRET to the browser).
+  const ssrSecret = getSsrInternalSecret();
+  if (ssrSecret) {
+    headers['x-nodebbs-ssr'] = ssrSecret;
+  }
 
   const cks = await cookies();
   const token = cks.get('auth_token')?.value;
@@ -86,7 +97,8 @@ export const request = async (endpoint, options = {}) => {
 
 /**
  * 判断错误是否应「中断渲染、上抛到错误边界」（如限速 429 → RateLimitView）。
- * 这是「降级 vs 浮现」策略的唯一判定点；未来若要让 5xx 也浮现，只改这里。
+ * 话题/分类/标签详情等关键资源应直接调 request()，勿依赖 fetchData 兜底，
+ * 以免 5xx 被吞成 null 变成假 404。
  */
 export function shouldSurface(error) {
   return error?.status === 429;

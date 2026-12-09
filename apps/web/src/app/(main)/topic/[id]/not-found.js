@@ -1,5 +1,3 @@
-'use client';
-
 import NotFoundView from '@/components/common/NotFoundView';
 import { MessageSquareOff } from 'lucide-react';
 

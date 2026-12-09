@@ -1,11 +1,12 @@
 import { cache } from 'react';
-import { fetchData } from '@/lib/server/api';
+import { fetchData, request } from '@/lib/server/api';
 
 /**
  * 论坛模块服务端数据获取。
  *
  * 从 lib/server/topics.js 拆出（话题/分类/帖子/标签/统计 + 分类树组装）。
  * 复用底座的 fetchData（lib/server/api.js）：成功取数、失败兜底，限速 429 自动上抛。
+ * 关键资源（话题详情等）直接用 request()，避免 5xx 被吞成 null → 假 404。
  * 注：打赏相关（getRewardStats / getRewardEnabledStatus）属 rewards 扩展，已移至
  * '@/extensions/rewards/server'。
  */
@@ -79,14 +80,20 @@ export async function getCategoriesData(params = {}) {
   return fetchData(url, { fallback: [] });
 }
 
+/** Featured nav categories — public, identical across pages in one SSR request. */
+export const getFeaturedCategories = cache(async () => {
+  return getCategoriesData({ isFeatured: true });
+});
+
 /**
  * 服务端根据slug获取分类
  * @param {string} slug - 分类slug
  * @returns {Promise<Object|null>} 分类数据
  */
-export async function getCategoryBySlug(slug) {
-  return fetchData(`/categories/${slug}`, { fallback: null });
-}
+export const getCategoryBySlug = cache(async (slug) => {
+  // 404 → null；429/5xx 上抛，避免假 404
+  return request(`/categories/${slug}`);
+});
 
 /**
  * 服务端获取统计数据
@@ -117,11 +124,12 @@ export async function getTagsData(params = {}) {
 /**
  * 服务端获取单个话题数据
  * 使用 React cache 确保同一渲染周期内的重复请求被去重
+ * 直接 request()：404→null，429/5xx 上抛（勿用 fetchData 兜底成假 404）
  * @param {number|string} id - 话题ID
  * @returns {Promise<Object|null>} 话题数据
  */
 export const getTopicData = cache(async (id) => {
-  return fetchData(`/topics/${id}`, { fallback: null });
+  return request(`/topics/${id}`);
 });
 
 /**
@@ -146,9 +154,9 @@ export async function getPostsData(topicId, page = 1, limit = 20) {
  * @param {string} slug - 标签slug
  * @returns {Promise<Object|null>} 标签数据
  */
-export async function getTagData(slug) {
-  return fetchData(`/tags/${slug}`, { fallback: null });
-}
+export const getTagData = cache(async (slug) => {
+  return request(`/tags/${slug}`);
+});
 
 /**
  * 将扁平分类列表组装为树形结构
