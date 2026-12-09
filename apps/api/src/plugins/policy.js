@@ -11,7 +11,7 @@ import { synchronizeConfigured } from '../services/policy/sync.js';
 const message = request => responseLocale(request.headers)==='vi-VN' ? 'Không thể đăng nội dung do vi phạm quy định cộng đồng.' : 'This content cannot be published because it violates community rules.';
 async function policyPlugin(fastify) {
   const policy = new PolicyService(fastify);
-  const locks = new pg.Pool({connectionString:pool.options.connectionString,max:2,connectionTimeoutMillis:10000});
+  const locks = new pg.Pool({connectionString:pool.options.connectionString,max:5,connectionTimeoutMillis:10000});
   fastify.decorate('policy', policy);
   fastify.moderation.register({
     type:'policy_ad', label:'advertisement', kind:'gate', defaultEnabled:true,

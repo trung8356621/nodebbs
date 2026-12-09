@@ -4,7 +4,7 @@ import { usePbnTranslations } from "@/i18n/useTranslations";
 import { useState, useMemo } from 'react';
 import Link from '@/components/common/Link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, FolderTree, Users, Tag, Smile, Flag, Settings, Shield, MessageSquare, MessagesSquare, Coins, Store, ChevronDown, ChevronRight, FileText, UserCog, ShieldAlert, Gift, Medal, Megaphone, Files, FileCode, History, Cable, Network } from 'lucide-react';
+import { LayoutDashboard, FolderTree, Users, Tag, Smile, Flag, Settings, Shield, MessageSquare, MessagesSquare, Coins, Store, ChevronDown, ChevronRight, FileText, UserCog, ShieldAlert, Gift, Medal, Megaphone, Files, FileCode, History, Cable, Network, Bot } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePermission } from '@/hooks/usePermission';
 export default function DashboardSidebar() {
@@ -95,6 +95,11 @@ export default function DashboardSidebar() {
       href: '/dashboard/users',
       icon: Users,
       label: pbnT("m908"),
+      permission: 'dashboard.users'
+    }, {
+      href: '/dashboard/agents',
+      icon: Bot,
+      label: 'AI Agents',
       permission: 'dashboard.users'
     }, {
       href: '/dashboard/roles',

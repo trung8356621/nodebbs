@@ -19,15 +19,18 @@ export async function proxy(request) {
   if (topicMatch) {
     const missing = await topicIsNotPublic(apiUrl, topicMatch[1], request.headers.get('cookie'));
     if (missing) {
-      const notFoundUrl = request.nextUrl.clone();
-      notFoundUrl.pathname = '/not-found-render';
-      notFoundUrl.search = '';
+      // Force plain HTTP loopback for the internal rewrite. Behind nginx,
+      // request.nextUrl can become https://localhost:3100/... (HOSTNAME +
+      // X-Forwarded-Proto), and Next then tries TLS to an HTTP listener → 500.
+      const port = process.env.PORT || '3100';
+      const notFoundUrl = new URL('/not-found-render', `http://127.0.0.1:${port}`);
       return NextResponse.rewrite(notFoundUrl);
     }
   }
 
   if (
     pathname.startsWith('/api')
+    || pathname.startsWith('/mcp')
     || pathname.startsWith('/ops')
     || pathname.startsWith('/uploads')
     || pathname.startsWith('/docs/json')
@@ -39,8 +42,14 @@ export async function proxy(request) {
     // console.log(`[Proxy] ${pathname} -> ${destinationUrl.toString()}`);
     // console.log(`[Proxy] DEBUG: SERVER_API_URL=${apiUrl}, Proxy Target=${destinationUrl.toString()}`);
 
+    // Strip SSR hop secret from browser→proxy traffic. Real SSR calls API via
+    // SERVER_API_URL directly (lib/server/api.js) and never goes through this rewrite.
+    // Without this, a client could forge x-nodebbs-ssr and share the SSR rate bucket.
+    const requestHeaders = headersForApiProxy(request.headers);
+    requestHeaders.delete('x-nodebbs-ssr');
+
     return NextResponse.rewrite(destinationUrl, {
-      request: { headers: headersForApiProxy(request.headers) },
+      request: { headers: requestHeaders },
     });
   }
   
@@ -75,6 +84,7 @@ export const config = {
   matcher: [
     '/((?!_next/static|_next/image|favicon.ico).*)',
     '/api/:path*',
+    '/mcp/:path*',
     '/ops/:path*',
     '/uploads/:path*',
     '/docs/json',

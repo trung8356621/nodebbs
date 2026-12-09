@@ -2,34 +2,50 @@ import { getPbnTranslations } from "@/i18n/server";
 import { notFound } from 'next/navigation';
 import { getCategoryBySlug, getTopicsData } from '@/modules/forum/server';
 import { CategoryView } from '@/modules/forum/ui';
+import { applyCanonical, applyOgImage, toAbsoluteUrl } from '@/lib/server/seo';
+import { getSiteInfo } from '@/lib/server/layout';
+import { JsonLd } from '@/components/seo/JsonLd';
 
 // 生成页面元数据
 export async function generateMetadata({
-  params
+  params,
+  searchParams
 }) {
   const pbnT = await getPbnTranslations();
   const {
     id: slug
   } = await params;
+  const resolvedSearchParams = await searchParams;
+  const page = parseInt(resolvedSearchParams?.p, 10) || 1;
+  const sort = resolvedSearchParams?.sort || 'latest';
   const category = await getCategoryBySlug(slug, pbnT);
   if (!category) {
-    return {
-      title: pbnT("m46")
-    };
+    notFound();
   }
-  return {
+  const { siteName, siteUrl, siteLogo } = await getSiteInfo(pbnT);
+  const description = category.description || pbnT("m47", {
+    arg0: category.name
+  });
+  const metadata = {
     title: `${category.name}`,
-    description: category.description || pbnT("m47", {
-      arg0: category.name
-    }),
+    description,
     openGraph: {
       title: category.name,
-      description: category.description || pbnT("m47", {
-        arg0: category.name
-      }),
-      type: 'website'
+      description,
+      type: 'website',
+      siteName,
     }
   };
+  applyOgImage(metadata, { siteUrl, siteLogo, alt: siteName || category.name });
+  await applyCanonical(metadata, {
+    path: `/categories/${slug}`,
+    page,
+    siteUrl,
+    query: sort !== 'latest' ? {
+      sort
+    } : undefined
+  });
+  return metadata;
 }
 export default async function CategoryPage({
   params,
@@ -47,12 +63,38 @@ export default async function CategoryPage({
   if (!category) {
     notFound();
   }
-  const data = await getTopicsData({
-    page,
-    sort,
-    categoryId: category.id,
-    limit: LIMIT
-  }, pbnT);
+  const [{ siteName, siteUrl }, data] = await Promise.all([
+    getSiteInfo(pbnT),
+    getTopicsData({
+      page,
+      sort,
+      categoryId: category.id,
+      limit: LIMIT
+    }, pbnT),
+  ]);
   const totalPages = Math.ceil(data.total / LIMIT);
-  return <CategoryView category={category} sort={sort} data={data} page={page} totalPages={totalPages} limit={LIMIT} />;
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      {
+        '@type': 'ListItem',
+        position: 1,
+        name: siteName || 'Home',
+        item: siteUrl ? `${siteUrl}/` : undefined,
+      },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: category.name,
+        item: toAbsoluteUrl(siteUrl, `/categories/${slug}`),
+      },
+    ],
+  };
+  return (
+    <>
+      <JsonLd data={jsonLd} />
+      <CategoryView category={category} sort={sort} data={data} page={page} totalPages={totalPages} limit={LIMIT} />
+    </>
+  );
 }

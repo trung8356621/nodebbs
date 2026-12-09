@@ -2,12 +2,17 @@ import { getPbnTranslations } from "@/i18n/server";
 import { request, getCurrentUser } from '@/lib/server/api';
 import { getDefaultCurrencyName } from '@/extensions/ledger/server';
 import { RankView } from '@/modules/forum/ui';
+import { applyCanonical } from '@/lib/server/seo';
 export async function generateMetadata() {
   const pbnT = await getPbnTranslations();
-  return {
+  const metadata = {
     title: pbnT("m64"),
     description: pbnT("m65")
   };
+  await applyCanonical(metadata, {
+    path: '/rank'
+  });
+  return metadata;
 }
 export default async function RankPage({
   searchParams

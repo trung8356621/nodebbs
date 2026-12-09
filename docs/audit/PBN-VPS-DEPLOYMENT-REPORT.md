@@ -1,5 +1,10 @@
 # SEO-PBN-SYSTEM — VPS Deployment & Verification Report
 
+> **OBSOLETE for operations (2026-12-09+).**  
+> VPS was reinstalled without aaPanel. Production is **native systemd** (`pbn-cholink-api` / `pbn-cholink-web`).  
+> Use **`docs/PBN-NATIVE-SYSTEMD-DEPLOYMENT.md`** for SSH, backup, build, restart, and rollback.  
+> This file remains as a historical record of the Nov 2026 Docker+aaPanel launch only.
+
 **Date:** 2026-11-08 (Asia/Ho_Chi_Minh)  
 **Target Domain:** `https://cholinktonghop.com`  
 **VPS Host:** `221.132.16.15` (Ubuntu 24.04.3 LTS, Kernel `6.8.0-71-generic`, x86_64)  

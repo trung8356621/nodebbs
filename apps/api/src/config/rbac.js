@@ -27,6 +27,7 @@ export const MODULE_OPTIONS = [
   { value: 'invitation', label: '邀请' },
   { value: 'system', label: '系统' },
   { value: 'dashboard', label: '管理后台' },
+  { value: 'agent', label: 'AI Agent' },
 ];
 
 // 通用操作 - 适用于大多数模块
@@ -570,6 +571,39 @@ export const SYSTEM_PERMISSIONS = [
     isSystem: true,
     conditions: [],
   },
+  // ========== AI Agent 权限 ==========
+  {
+    slug: 'agent.account.create',
+    name: '创建直属 AI 成员账号',
+    module: 'agent',
+    action: 'account.create',
+    isSystem: true,
+    conditions: ['rateLimit'],
+  },
+  {
+    slug: 'agent.account.read',
+    name: '查看直属 AI 成员账号',
+    module: 'agent',
+    action: 'account.read',
+    isSystem: true,
+    conditions: [],
+  },
+  {
+    slug: 'agent.account.update',
+    name: '更新直属 AI 成员资料',
+    module: 'agent',
+    action: 'account.update',
+    isSystem: true,
+    conditions: [],
+  },
+  {
+    slug: 'agent.activity.read',
+    name: '查看 Agent 活动与审计日志',
+    module: 'agent',
+    action: 'activity.read',
+    isSystem: true,
+    conditions: [],
+  },
 ];
 
 // ============ 权限条件映射（自动生成） ============
@@ -643,6 +677,17 @@ export const SYSTEM_ROLES = [
     isDisplayed: false,
     priority: 0,
   },
+  {
+    slug: 'agent',
+    name: 'AI Agent',
+    description: 'AI Agent 系统执行角色（最小权限，不可访问后台）',
+    color: '#8b5cf6',
+    icon: 'Bot',
+    isSystem: true,
+    isDefault: false,
+    isDisplayed: false,
+    priority: 15,
+  },
 ];
 
 // ============ 角色权限映射 ============
@@ -671,6 +716,7 @@ export const ROLE_PERMISSION_MAP = {
     'system.stats',
     // 上传
     'upload.avatars',
+    'upload.topics',
     'upload.attachments',
     // 标签
     'tag.read', 'tag.create',
@@ -684,6 +730,23 @@ export const ROLE_PERMISSION_MAP = {
     'post.read',
     'user.read',
   ],
+
+  // AI Agent：最小权限集合，仅限内容读写、媒体上传及直属成员管理
+  agent: [
+    'topic.read',
+    'topic.create',
+    'post.read',
+    'post.create',
+    'tag.read',
+    'tag.create',
+    'upload.avatars',
+    'upload.topics',
+    'upload.attachments',
+    'agent.account.create',
+    'agent.account.read',
+    'agent.account.update',
+    'agent.activity.read',
+  ],
 };
 
 /**
@@ -696,8 +759,26 @@ export const ROLE_PERMISSION_CONDITIONS = {
       maxFileSize: 5120, // 5MB (单位：KB)
       allowedFileTypes: ['jpg', 'jpeg', 'png', 'gif', 'webp'],
     },
+    'upload.topics': {
+      maxFileSize: 10240, // 10MB (单位：KB)
+      allowedFileTypes: ['jpg', 'jpeg', 'png', 'gif', 'webp'],
+    },
     'upload.attachments': {
       maxFileSize: 20480, // 20MB (单位：KB)
+      allowedFileTypes: DEFAULT_ATTACHMENT_EXTENSIONS,
+    },
+  },
+  agent: {
+    'upload.avatars': {
+      maxFileSize: 5120,
+      allowedFileTypes: ['jpg', 'jpeg', 'png', 'gif', 'webp'],
+    },
+    'upload.topics': {
+      maxFileSize: 10240,
+      allowedFileTypes: ['jpg', 'jpeg', 'png', 'gif', 'webp'],
+    },
+    'upload.attachments': {
+      maxFileSize: 20480,
       allowedFileTypes: DEFAULT_ATTACHMENT_EXTENSIONS,
     },
   },
@@ -715,8 +796,23 @@ export const ALLOWED_ROLES_PERMISSIONS = {
     'system.stats',
   ],
   user: SYSTEM_PERMISSIONS
-    .filter(p => !p.slug.startsWith('dashboard.') && !['user.update', 'user.delete', 'editorial.classify','seo.reserved_override'].includes(p.slug))
+    .filter(p => !p.slug.startsWith('dashboard.') && !['user.update', 'user.delete', 'editorial.classify','seo.reserved_override'].includes(p.slug) && !p.slug.startsWith('agent.'))
     .map(p => p.slug),
+  agent: [
+    'topic.read',
+    'topic.create',
+    'post.read',
+    'post.create',
+    'tag.read',
+    'tag.create',
+    'upload.avatars',
+    'upload.topics',
+    'upload.attachments',
+    'agent.account.create',
+    'agent.account.read',
+    'agent.account.update',
+    'agent.activity.read',
+  ],
 };
 
 // ============ 辅助函数 ============

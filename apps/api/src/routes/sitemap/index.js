@@ -1,5 +1,5 @@
 import db from '../../db/index.js';
-import { topics, categories, tags } from '../../db/schema.js';
+import { topics, categories, tags, topicTags } from '../../db/schema.js';
 import { and, eq, gt, gte, lt, inArray, max, count } from 'drizzle-orm';
 import { listPublishedPages } from '../../services/pageService.js';
 
@@ -98,6 +98,7 @@ export default async function sitemapRoutes(fastify, options) {
   );
 
   // 分类 / 标签 / 已发布页面（数量有界，合并进 core 子 sitemap）
+  // Chỉ gồm category/tag có ≥1 topic public (approved, not deleted, public category).
   fastify.get(
     '/taxonomy',
     {
@@ -110,17 +111,48 @@ export default async function sitemapRoutes(fastify, options) {
       let categoryRows = [];
       if (categoryIds.length > 0) {
         categoryRows = await db
-          .select({ slug: categories.slug, updatedAt: categories.updatedAt })
+          .select({
+            slug: categories.slug,
+            updatedAt: categories.updatedAt,
+            publicCount: count(topics.id),
+          })
           .from(categories)
+          .leftJoin(
+            topics,
+            and(
+              eq(topics.categoryId, categories.id),
+              eq(topics.isDeleted, false),
+              eq(topics.approvalStatus, 'approved'),
+            ),
+          )
           .where(inArray(categories.id, categoryIds))
+          .groupBy(categories.id)
+          .having(gt(count(topics.id), 0))
           .orderBy(categories.slug);
       }
 
-      const tagRows = await db
-        .select({ slug: tags.slug, updatedAt: tags.updatedAt })
-        .from(tags)
-        .where(gt(tags.topicCount, 0))
-        .orderBy(tags.slug);
+      let tagRows = [];
+      if (categoryIds.length > 0) {
+        tagRows = await db
+          .select({
+            slug: tags.slug,
+            updatedAt: tags.updatedAt,
+            publicCount: count(topics.id),
+          })
+          .from(tags)
+          .innerJoin(topicTags, eq(topicTags.tagId, tags.id))
+          .innerJoin(topics, eq(topics.id, topicTags.topicId))
+          .where(
+            and(
+              eq(topics.isDeleted, false),
+              eq(topics.approvalStatus, 'approved'),
+              inArray(topics.categoryId, categoryIds),
+            ),
+          )
+          .groupBy(tags.id)
+          .having(gt(count(topics.id), 0))
+          .orderBy(tags.slug);
+      }
 
       const pageRows = await listPublishedPages();
 

@@ -1,47 +1,42 @@
-import { getPbnTranslations } from "@/i18n/server";
+import { getPbnTranslations } from '@/i18n/server';
 import { notFound } from 'next/navigation';
 import { getTopicData, getPostsData } from '@/modules/forum/server';
 import { getRewardEnabledStatus, getRewardStats } from '@/extensions/rewards/server';
 import { getSiteInfo } from '@/lib/server/layout';
+import {
+  applyCanonical,
+  applyOgImage,
+  buildMetaDescription,
+  buildTopicDocumentTitle,
+  extractFirstImageUrl,
+  toAbsoluteUrl,
+} from '@/lib/server/seo';
+import { JsonLd } from '@/components/seo/JsonLd';
 import { TopicView } from '@/modules/forum/ui';
 
-// 生成页面元数据（SEO优化）
-export async function generateMetadata({
-  params
-}) {
+export async function generateMetadata({ params, searchParams }) {
   const pbnT = await getPbnTranslations();
-  const {
-    id
-  } = await params;
+  const { id } = await params;
+  const resolvedSearchParams = await searchParams;
+  const page = parseInt(resolvedSearchParams?.p, 10) || 1;
 
-  // Sequential: avoid Promise.all([getTopicData, getSiteInfo]) which both touch
-  // cookies()/React.cache and have stalled the topic App Router render.
   let topic = null;
   try {
     topic = await getTopicData(id, pbnT);
   } catch (error) {
-    // 5xx / network: real error, not a soft 404 and not a 200 metadata title.
     console.error(`[topic metadata] /topics/${id}`, error);
     throw error;
   }
-  // Missing, pending, or rejected (API 404 → null) must commit HTTP 404
-  // before metadata returns a normal document.
   if (!topic) {
     notFound();
   }
 
-  const {
-    siteName,
-    siteUrl,
-    siteLogo
-  } = await getSiteInfo(pbnT);
+  const { siteName, siteUrl, siteLogo } = await getSiteInfo(pbnT);
+  const description = buildMetaDescription(topic.content);
+  const firstImage = extractFirstImageUrl(topic.content, siteUrl);
 
-  // 提取纯文本内容作为描述（去除Markdown标记）
-  const description = topic.content?.replace(/[#*`\[\]]/g, '').substring(0, 160) || '';
   const metadata = {
-    title: pbnT("m120", {
-      arg0: topic.title
-    }),
+    title: buildTopicDocumentTitle(topic.title, siteName),
     description,
     openGraph: {
       title: topic.title,
@@ -50,37 +45,33 @@ export async function generateMetadata({
       siteName,
       publishedTime: topic.createdAt,
       modifiedTime: topic.updatedAt,
-      authors: [topic.userName || topic.username]
+      authors: [topic.userName || topic.username],
     },
     twitter: {
-      card: 'summary',
+      card: 'summary_large_image',
       title: topic.title,
-      description
-    }
+      description,
+    },
   };
 
-  // 有 siteUrl 时添加 URL 和图片
-  if (siteUrl) {
-    const ogImageUrl = siteLogo.startsWith('http') ? siteLogo : `${siteUrl}${siteLogo}`;
-    metadata.openGraph.url = `${siteUrl}/topic/${id}`;
-    metadata.openGraph.images = [{
-      url: ogImageUrl,
-      alt: siteName
-    }];
-    metadata.twitter.images = [ogImageUrl];
-  }
+  applyOgImage(metadata, {
+    imageUrl: firstImage,
+    siteUrl,
+    siteLogo,
+    alt: siteName || topic.title,
+  });
+
+  await applyCanonical(metadata, {
+    path: `/topic/${id}`,
+    page,
+    siteUrl,
+  });
   return metadata;
 }
 
-// 主页面组件（服务端组件）
-export default async function TopicDetailPage({
-  params,
-  searchParams
-}) {
+export default async function TopicDetailPage({ params, searchParams }) {
   const pbnT = await getPbnTranslations();
-  const {
-    id
-  } = await params;
+  const { id } = await params;
   const resolvedSearchParams = await searchParams;
   const currentPage = parseInt(resolvedSearchParams.p) || 1;
   const LIMIT = 20;
@@ -89,23 +80,89 @@ export default async function TopicDetailPage({
   try {
     topic = await getTopicData(id, pbnT);
   } catch (error) {
-    // Do not convert API/server failures into notFound() (fake 404).
     console.error(`[topic page] /topics/${id}`, error);
     throw error;
   }
-
-  // API 404 (missing / pending / rejected for anonymous) → real Next 404
   if (!topic) {
     notFound();
   }
 
-  // 优化：并行获取回复数据和积分系统状态
-  const [postsData, isRewardEnabled] = await Promise.all([getPostsData(id, currentPage, LIMIT, pbnT), getRewardEnabledStatus(pbnT)]);
+  const [{ siteName, siteUrl }, postsData, isRewardEnabled] = await Promise.all([
+    getSiteInfo(pbnT),
+    getPostsData(id, currentPage, LIMIT, pbnT),
+    getRewardEnabledStatus(pbnT),
+  ]);
   const posts = postsData.items || [];
   const totalPosts = postsData.total || 0;
   const totalPages = Math.ceil(totalPosts / LIMIT);
+  const initialRewardStats = isRewardEnabled
+    ? await getRewardStats(topic, posts, pbnT)
+    : {};
 
-  // 获取打赏统计（需要 posts 数据，无法并行）
-  const initialRewardStats = isRewardEnabled ? await getRewardStats(topic, posts, pbnT) : {};
-  return <TopicView topic={topic} initialPosts={posts} totalPosts={totalPosts} totalPages={totalPages} currentPage={currentPage} limit={LIMIT} initialRewardStats={initialRewardStats} initialIsRewardEnabled={isRewardEnabled} />;
+  const topicUrl = toAbsoluteUrl(siteUrl, `/topic/${id}`);
+  const jsonLd = [
+    {
+      '@context': 'https://schema.org',
+      '@type': 'DiscussionForumPosting',
+      headline: topic.title,
+      articleBody: buildMetaDescription(topic.content, 500) || undefined,
+      author: {
+        '@type': 'Person',
+        name: topic.userName || topic.username || 'User',
+      },
+      datePublished: topic.createdAt,
+      dateModified: topic.updatedAt || topic.createdAt,
+      url: topicUrl,
+      commentCount: Number(topic.postCount || totalPosts || 0),
+      interactionStatistic: {
+        '@type': 'InteractionCounter',
+        interactionType: 'https://schema.org/CommentAction',
+        userInteractionCount: Number(topic.postCount || totalPosts || 0),
+      },
+    },
+    {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        {
+          '@type': 'ListItem',
+          position: 1,
+          name: siteName || 'Home',
+          item: siteUrl ? `${siteUrl}/` : undefined,
+        },
+        topic.categorySlug
+          ? {
+              '@type': 'ListItem',
+              position: 2,
+              name: topic.categoryName || topic.categorySlug,
+              item: siteUrl
+                ? toAbsoluteUrl(siteUrl, `/categories/${topic.categorySlug}`)
+                : undefined,
+            }
+          : null,
+        {
+          '@type': 'ListItem',
+          position: topic.categorySlug ? 3 : 2,
+          name: topic.title,
+          item: topicUrl,
+        },
+      ].filter(Boolean),
+    },
+  ];
+
+  return (
+    <>
+      <JsonLd data={jsonLd} />
+      <TopicView
+        topic={topic}
+        initialPosts={posts}
+        totalPosts={totalPosts}
+        totalPages={totalPages}
+        currentPage={currentPage}
+        limit={LIMIT}
+        initialRewardStats={initialRewardStats}
+        initialIsRewardEnabled={isRewardEnabled}
+      />
+    </>
+  );
 }

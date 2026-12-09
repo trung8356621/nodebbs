@@ -406,6 +406,7 @@ export default async function topicRoutes(fastify, options) {
           username: users.username,
           userName: users.name,
           userAvatar: users.avatar,
+          userIsAi: users.isAi,
           viewCount: topics.viewCount,
           postCount: topics.postCount,
           firstPostId: posts.id,
@@ -665,6 +666,7 @@ export default async function topicRoutes(fastify, options) {
           username: users.username,
           userName: users.name,
           userAvatar: users.avatar,
+          userIsAi: users.isAi,
           userIsBanned: users.isBanned,
           viewCount: topics.viewCount,
           // 注意：likeCount 已从 topics 表移除，通过 firstPostLikeCount 获取

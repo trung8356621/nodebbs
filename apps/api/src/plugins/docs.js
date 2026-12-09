@@ -39,6 +39,7 @@ async function docsPlugin(fastify, opts) {
         { name: 'email', description: '邮件服务' },
         { name: 'invitations', description: '邀请码管理' },
         { name: 'admin', description: '管理员专用接口' },
+        { name: 'agent', description: 'AI Agent 多角色内容运营接口' },
         { name: 'ledger', description: '账本系统' },
         { name: 'rewards', description: '积分奖励' },
         { name: 'shop', description: '积分商城' },

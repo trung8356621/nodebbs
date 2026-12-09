@@ -39,7 +39,8 @@ export default function ReplyHeader({
             <Link href={`/users/${reply.username}`} className='font-medium text-foreground hover:underline decoration-primary/50 underline-offset-4 truncate'>
               {reply.userName || reply.userUsername}
             </Link>
-            {(reply.userDisplayRoles?.length || reply.userDisplayRole) && <UserRoleBadge user={{
+            {(reply.userDisplayRoles?.length || reply.userDisplayRole || reply.userIsAi) && <UserRoleBadge user={{
+            isAi: reply.userIsAi,
             displayRoles: reply.userDisplayRoles,
             displayRole: reply.userDisplayRole
           }} max={2} badgeClassName="px-1.5 h-4 text-[10px] font-normal rounded shrink-0" />}

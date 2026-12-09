@@ -50,11 +50,16 @@ export const users = pgTable(
     // 账号注销相关字段
     deletionRequestedAt: timestamp('deletion_requested_at', { withTimezone: true }), // 用户自助注销请求时间
     deletionReason: text('deletion_reason'), // 注销原因（可选）
+    // AI Managed Member 字段
+    isAi: boolean('is_ai').notNull().default(false),
+    managedByAgentId: integer('managed_by_agent_id'),
+    aiProfile: jsonb('ai_profile'),
   },
   (table) => [
     index('users_email_idx').on(table.email),
     index('users_username_idx').on(table.username),
     index('users_phone_idx').on(table.phone),
+    index('users_managed_by_agent_idx').on(table.managedByAgentId),
   ]
 );
 
@@ -761,3 +766,5 @@ export * from '../extensions/emojis/schema.js';
 export * from '../modules/forum/db/schema.js';
 
 export * from './policy-schema.js';
+
+export * from './agent-schema.js';

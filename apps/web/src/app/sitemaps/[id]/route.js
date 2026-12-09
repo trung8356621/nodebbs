@@ -6,6 +6,8 @@ import {
   buildUrlset,
   xmlResponse,
 } from '@/lib/server/sitemap';
+import { buildSitemapLoc } from '@/lib/server/seo';
+import { encodeSlugPath } from '@/lib/server/pages';
 
 export const revalidate = 3600;
 
@@ -26,28 +28,31 @@ export async function GET(request, { params }) {
     const { categories, tags, pages } = await fetchSitemapTaxonomy();
     const entries = [
       ...STATIC_PAGES.map((p) => ({
-        loc: p.path ? `${base}/${p.path}` : `${base}/`,
+        loc: p.path ? buildSitemapLoc(base, p.path) : `${String(base).replace(/\/+$/, '')}/`,
         changefreq: p.changefreq,
         priority: p.priority,
       })),
       ...categories.map((c) => ({
-        loc: `${base}/categories/${c.slug}`,
+        loc: buildSitemapLoc(base, 'categories', c.slug),
         lastmod: c.lastmod,
         changefreq: 'daily',
         priority: 0.7,
       })),
       ...tags.map((t) => ({
-        loc: `${base}/tags/${t.slug}`,
+        loc: buildSitemapLoc(base, 'tags', t.slug),
         lastmod: t.lastmod,
         changefreq: 'weekly',
         priority: 0.4,
       })),
-      ...pages.map((p) => ({
-        loc: `${base}/${p.slug}`,
-        lastmod: p.lastmod,
-        changefreq: 'monthly',
-        priority: 0.5,
-      })),
+      ...pages.map((p) => {
+        const encoded = encodeSlugPath(String(p.slug || '').split('/'));
+        return {
+          loc: `${String(base).replace(/\/+$/, '')}/${encoded}`,
+          lastmod: p.lastmod,
+          changefreq: 'monthly',
+          priority: 0.5,
+        };
+      }),
     ];
     return xmlResponse(buildUrlset(entries));
   }
@@ -60,7 +65,7 @@ export async function GET(request, { params }) {
     const maxId = minId + chunk;
     const items = await fetchSitemapTopics(minId, maxId);
     const entries = items.map((t) => ({
-      loc: `${base}/topic/${t.id}`,
+      loc: buildSitemapLoc(base, 'topic', String(t.id)),
       lastmod: t.lastmod,
       changefreq: 'weekly',
       priority: 0.6,

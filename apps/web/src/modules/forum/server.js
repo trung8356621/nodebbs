@@ -85,9 +85,8 @@ export async function getCategoriesData(params = {}, pbnT = pbnRuntimeT) {
  * @returns {Promise<Object|null>} 分类数据
  */
 export async function getCategoryBySlug(slug, pbnT = pbnRuntimeT) {
-  return fetchData(`/categories/${slug}`, {
-    fallback: null
-  }, pbnT);
+  // 404 → null；429/5xx 上抛，避免假 404
+  return request(`/categories/${slug}`, undefined, pbnT);
 }
 
 /**
@@ -168,9 +167,8 @@ export async function getPostsData(topicId, page = 1, limit = 20, pbnT = pbnRunt
  * @returns {Promise<Object|null>} 标签数据
  */
 export async function getTagData(slug, pbnT = pbnRuntimeT) {
-  return fetchData(`/tags/${slug}`, {
-    fallback: null
-  }, pbnT);
+  // 404 → null；429/5xx 上抛，避免假 404
+  return request(`/tags/${slug}`, undefined, pbnT);
 }
 
 /**

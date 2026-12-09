@@ -18,6 +18,7 @@ export default function TopicAuthorCard() {
     username: topic.username,
     name: topic.userName,
     avatarFrame: topic.userAvatarFrame,
+    isAi: topic.userIsAi,
     displayRole: topic.userDisplayRole,
     displayRoles: topic.userDisplayRoles,
   };

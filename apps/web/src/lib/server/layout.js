@@ -147,13 +147,11 @@ export async function getLayoutMetadata(pbnT = pbnRuntimeT) {
     metadata.keywords = siteKeywords.split(',').map(k => k.trim());
   }
 
-  // 有 siteUrl 时才添加 URL 相关配置
+  // 有 siteUrl 时设置 metadataBase / 默认 OG 图。
+  // 不要在根 layout 写死 canonical '/' —— 子页面会继承并污染整站 SEO。
+  // 各公开页自行通过 applyCanonical() 声明准确的 canonical + og:url。
   if (siteUrl) {
     metadata.metadataBase = new URL(siteUrl);
-    metadata.alternates = {
-      canonical: '/'
-    };
-    metadata.openGraph.url = siteUrl;
     metadata.openGraph.images = [{
       url: ogImageUrl,
       alt: siteName
@@ -173,6 +171,7 @@ export async function getSiteInfo(pbnT = pbnRuntimeT) {
   let siteName = DEFAULT_SITE_NAME;
   let siteUrl = '';
   let siteLogo = DEFAULT_SITE_LOGO;
+  let siteDescription = '';
   try {
     const settings = await getCachedSettings();
     if (settings?.site_name?.value) {
@@ -184,6 +183,9 @@ export async function getSiteInfo(pbnT = pbnRuntimeT) {
     if (settings?.site_logo?.value) {
       siteLogo = settings.site_logo.value;
     }
+    if (settings?.site_description?.value) {
+      siteDescription = settings.site_description.value;
+    }
   } catch (error) {
     console.error('Error fetching site info:', {
       status: error?.status,
@@ -194,7 +196,8 @@ export async function getSiteInfo(pbnT = pbnRuntimeT) {
   return {
     siteName,
     siteUrl,
-    siteLogo
+    siteLogo,
+    siteDescription,
   };
 }
 

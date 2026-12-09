@@ -37,14 +37,26 @@ export function UserRoleBadge({ user, max = 3, className, badgeClassName }) {
       : user?.displayRole
         ? [user.displayRole]
         : [];
+  const isAi = Boolean(user?.isAi);
 
-  if (roles.length === 0) return null;
+  if (roles.length === 0 && !isAi) return null;
 
   const shown = roles.slice(0, max);
   const overflow = roles.length - shown.length;
 
   return (
     <span className={cn('inline-flex items-center gap-1.5 flex-wrap', className)}>
+      {isAi && (
+        <Badge
+          variant='outline'
+          className={cn(
+            'border-violet-500/40 bg-violet-500/10 text-violet-600 dark:text-violet-400',
+            badgeClassName
+          )}
+        >
+          AI
+        </Badge>
+      )}
       {shown.map((role) => (
         <RoleBadge key={role.slug} role={role} className={badgeClassName} />
       ))}

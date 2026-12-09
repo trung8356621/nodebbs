@@ -2,6 +2,7 @@ import { getPbnTranslations } from "@/i18n/server";
 import { notFound } from 'next/navigation';
 import { getUserData, getUserTopics, getUserPosts } from '@/lib/server/users';
 import { UserView } from '@/modules/forum/ui';
+import { applyCanonical } from '@/lib/server/seo';
 
 // 生成页面元数据（SEO优化）
 export async function generateMetadata({
@@ -17,7 +18,7 @@ export async function generateMetadata({
       title: pbnT("m133")
     };
   }
-  return {
+  const metadata = {
     title: pbnT("m150", {
       arg0: user.name || user.username
     }),
@@ -34,6 +35,10 @@ export async function generateMetadata({
       type: 'profile'
     }
   };
+  await applyCanonical(metadata, {
+    path: `/users/${id}`
+  });
+  return metadata;
 }
 
 // 主页面组件（服务端组件）

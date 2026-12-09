@@ -1150,5 +1150,33 @@ export const forumIngestApi = {
   },
 };
 
+// ============= AI Agents (admin) =============
+export const adminAgentsApi = {
+  async list() {
+    return apiClient.get('/admin/agents');
+  },
+  async get(id) {
+    return apiClient.get(`/admin/agents/${id}`);
+  },
+  async create(data) {
+    return apiClient.post('/admin/agents', data);
+  },
+  async update(id, data) {
+    return apiClient.patch(`/admin/agents/${id}`, data);
+  },
+  async issueToken(id, data = {}) {
+    return apiClient.post(`/admin/agents/${id}/tokens`, data);
+  },
+  async rotateToken(id, tokenId, data = {}) {
+    return apiClient.post(`/admin/agents/${id}/tokens/${tokenId}/rotate`, data);
+  },
+  async revokeToken(id, tokenId) {
+    return apiClient.post(`/admin/agents/${id}/tokens/${tokenId}/revoke`);
+  },
+  async setMemberStatus(id, accountId, data) {
+    return apiClient.patch(`/admin/agents/${id}/accounts/${accountId}/status`, data);
+  },
+};
+
 // 导出 API 客户端实例
 export default apiClient;

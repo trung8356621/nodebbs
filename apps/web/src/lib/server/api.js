@@ -7,6 +7,12 @@ import { findAuthCookie } from '../auth-cookie.js';
 
 // 默认超时时间（毫秒）
 const DEFAULT_TIMEOUT = 20000;
+
+/** Server-only shared secret so API can rate-limit SSR separately from guest IPs. */
+function getSsrInternalSecret() {
+  return process.env.SSR_INTERNAL_SECRET || '';
+}
+
 export const request = async (endpoint, options = {}, pbnT = pbnRuntimeT) => {
   const baseURL = getApiBaseUrl();
   const url = `${baseURL}${endpoint}`;
@@ -14,6 +20,13 @@ export const request = async (endpoint, options = {}, pbnT = pbnRuntimeT) => {
     'Content-Type': 'application/json',
     ...options.headers
   };
+
+  // Mark this as Next.js SSR → API (never expose SSR_INTERNAL_SECRET to the browser).
+  const ssrSecret = getSsrInternalSecret();
+  if (ssrSecret) {
+    headers['x-nodebbs-ssr'] = ssrSecret;
+  }
+
   const cks = await cookies();
   const authCookie = findAuthCookie(cks);
   const locale = cks.get(process.env.NEXT_PUBLIC_FORUM_LOCALE_COOKIE || 'pbn-locale')?.value;

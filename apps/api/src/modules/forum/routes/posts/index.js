@@ -9,6 +9,7 @@ import { DEFAULT_CURRENCY_CODE } from '#core/extensions/ledger/constants.js';
 import { getPassiveEffects } from '#core/extensions/badges/services/badgeService.js';
 import { applyUserInfoVisibility, shouldHideUserInfo } from '#core/utils/visibility.js';
 import { EVENTS } from '#core/constants/events.js';
+import { createPost } from '../../services/postCreateService.js';
 
 // 辅助函数：检查两个用户之间是否存在拉黑关系（双向检查）
 async function isBlocked(userId1, userId2) {
@@ -277,6 +278,7 @@ export default async function postRoutes(fastify, options) {
       userName: users.name,
       userAvatar: users.avatar,
       userRole: users.role,
+      userIsAi: users.isAi,
       userIsBanned: users.isBanned,
       content: posts.content,
       postNumber: posts.postNumber,
@@ -636,6 +638,7 @@ export default async function postRoutes(fastify, options) {
         userName: users.name,
         userAvatar: users.avatar,
         userRole: users.role,
+        userIsAi: users.isAi,
         userIsBanned: users.isBanned,
         content: posts.content,
         rawContent: posts.rawContent,
@@ -702,251 +705,17 @@ export default async function postRoutes(fastify, options) {
       }
     }
   }, async (request, reply) => {
-    const { topicId, content, replyToPostId } = request.body;
-
-    // 验证话题是否存在且未关闭
-    const [topic] = await db.select().from(topics).where(eq(topics.id, topicId)).limit(1);
-
-    if (!topic || topic.isDeleted) {
-      return reply.code(404).send({ error: '话题不存在' });
-    }
-
-    // 检查用户是否有权限访问该话题的分类
-    if (!await fastify.permission.can(request, 'topic.read', { categoryId: topic.categoryId })) {
-      return reply.code(404).send({ error: '话题不存在' });
-    }
-
-    // 检查创建回复权限
-    await fastify.permission.check(request, 'post.create');
-
-    if (topic.isClosed) {
-      return reply.code(403).send({ error: '话题已关闭，无法回复' });
-    }
-
-    // 检查话题审核状态：待审核和已拒绝的话题不能回复
-    if (topic.approvalStatus === 'pending') {
-      return reply.code(403).send({ error: '话题正在审核中，暂时无法回复' });
-    }
-
-    if (topic.approvalStatus === 'rejected') {
-      return reply.code(403).send({ error: '话题已被拒绝，无法回复' });
-    }
-
-    // 获取下一个楼层号
-    const [{ maxPostNumber }] = await db
-      .select({ maxPostNumber: sql`COALESCE(MAX(${posts.postNumber}), 0)` })
-      .from(posts)
-      .where(eq(posts.topicId, topicId));
-
-    const postNumber = Number(maxPostNumber) + 1;
-
-    // Pre-check reply fee (VND→Credit) before insert so failed posts never charge.
-    let replyFeePlan = null;
-    if (postNumber > 1 && request.policyDecision?.action !== 'REVIEW' && fastify.activityRewards) {
-      try {
-        const { compareCreditAmount, creditFromDb } = await import('#core/extensions/ledger/utils/money.js');
-        replyFeePlan = await fastify.activityRewards.peekFeeCredit('post_reply_amount');
-        const creditStr = replyFeePlan.credit == null ? '0' : String(replyFeePlan.credit);
-        if (replyFeePlan.enabled && creditStr !== '0') {
-          const effects = await getPassiveEffects(request.user.id);
-          let finalCost = creditStr;
-          // Badge percent discount only applies cleanly to integer Credit fees.
-          if (effects.replyCostReductionPercent && !creditStr.includes('.')) {
-            const n = Number(creditStr);
-            const discount = Math.floor(n * (effects.replyCostReductionPercent / 100));
-            finalCost = String(Math.max(0, n - discount));
-          }
-          replyFeePlan.finalCost = finalCost;
-          if (finalCost !== '0' && fastify.ledger) {
-            const account = await fastify.ledger.getAccount(request.user.id, DEFAULT_CURRENCY_CODE);
-            if (compareCreditAmount(creditFromDb(account.balance), finalCost) < 0) {
-              const currencyName = await fastify.ledger.getCurrencyName(DEFAULT_CURRENCY_CODE).catch(() => DEFAULT_CURRENCY_CODE);
-              return reply.code(400).send({
-                error: `Insufficient ${currencyName}. Replying costs ${finalCost} ${currencyName}`,
-              });
-            }
-          }
-        }
-      } catch (error) {
-        fastify.log.error(error, '[activity] reply fee pre-check failed');
+    try {
+      return await createPost(fastify, request, request.body);
+    } catch (error) {
+      if (error.statusCode && error.body) {
+        return reply.code(error.statusCode).send(error.body);
       }
-    }
-
-    // 创建帖子
-    const [newPost] = await db.insert(posts).values({
-      topicId,
-      userId: request.user.id,
-      content,
-      rawContent: content,
-      approvalStatus: request.policyDecision?.action === 'REVIEW' ? 'pending' : 'approved',
-      postNumber,
-      replyToPostId
-    }).returning();
-
-    // Deduct once after successful insert (idempotent by post id).
-    if (replyFeePlan?.enabled && replyFeePlan.finalCost && replyFeePlan.finalCost !== '0' && fastify.ledger) {
-      try {
-        await fastify.ledger.deduct({
-          userId: request.user.id,
-          currencyCode: DEFAULT_CURRENCY_CODE,
-          amount: replyFeePlan.finalCost,
-          type: 'post_reply',
-          referenceType: 'post',
-          referenceId: String(newPost.id),
-          description: `Reply fee for post #${newPost.id}`,
-          metadata: {
-            engine: 'activity-rules-v1',
-            ruleKey: 'post_reply_amount',
-            topicId,
-            postId: newPost.id,
-            originalCost: replyFeePlan.credit,
-            finalCost: replyFeePlan.finalCost,
-            valueVnd: replyFeePlan.vnd,
-            creditVnd: replyFeePlan.rate,
-          },
-        });
-      } catch (error) {
-        if (error.message?.includes('Insufficient funds') || error.message?.includes('余额不足')) {
-          // Post already created — log; prefer not to delete user content silently.
-          fastify.log.error(error, '[activity] reply fee deduct failed after insert');
-        } else {
-          fastify.log.error(error, '[activity] reply fee deduct failed');
-        }
+      if (error.statusCode) {
+        return reply.code(error.statusCode).send({ error: error.message });
       }
+      throw error;
     }
-
-    // 更新话题统计
-    await db.update(topics).set({
-      postCount: sql`${topics.postCount} + 1`,
-      lastPostAt: new Date(),
-      lastPostUserId: request.user.id,
-      updatedAt: sql`${topics.updatedAt}` // Explicitly keep same to avoid $onUpdate trigger
-    }).where(eq(topics.id, topicId));
-
-    // 如果不是回复自己的话题，为话题所有者创建通知
-    // 检查是否存在拉黑关系
-    if (request.policyDecision?.action !== 'REVIEW' && topic.userId !== request.user.id) {
-      const blocked = await isBlocked(request.user.id, topic.userId);
-      if (!blocked) {
-        await fastify.notification.send({
-          userId: topic.userId,
-          type: 'reply',
-          triggeredByUserId: request.user.id,
-          topicId,
-          postId: newPost.id,
-          message: `${request.user.username} 回复了你的话题`
-        });
-      }
-    }
-
-    // 如果是回复特定帖子，也通知该用户
-    if (replyToPostId) {
-      const [replyToPost] = await db.select().from(posts).where(eq(posts.id, replyToPostId)).limit(1);
-      if (replyToPost && replyToPost.userId !== request.user.id && replyToPost.userId !== topic.userId) {
-        // 检查是否存在拉黑关系
-        const blocked = await isBlocked(request.user.id, replyToPost.userId);
-        if (!blocked) {
-          await fastify.notification.send({
-            userId: replyToPost.userId,
-            type: 'reply',
-            triggeredByUserId: request.user.id,
-            topicId,
-            postId: newPost.id,
-            message: `${request.user.username} 回复了你`
-          });
-        }
-      }
-    }
-
-    // 通知该话题的所有订阅者（除回复者和话题所有者外）
-    const subscribers = await db
-      .select({ userId: subscriptions.userId })
-      .from(subscriptions)
-      .where(
-        and(
-          eq(subscriptions.topicId, topicId),
-          ne(subscriptions.userId, request.user.id),
-          ne(subscriptions.userId, topic.userId)
-        )
-      );
-
-    if (subscribers.length > 0) {
-      // 优化：批量查询 blockedUsers 表来过滤被拉黑的订阅者
-      // 我们需要排除：
-      // 1. 我拉黑的订阅者 (blockedUsers.userId = me, blockedUsers.blockedUserId = subscriber)
-      // 2. 拉黑我的订阅者 (blockedUsers.userId = subscriber, blockedUsers.blockedUserId = me)
-      
-      const subscriberIds = subscribers.map(s => s.userId);
-      
-      // 只有当有订阅者时才查询
-      let blockedSubscriberIds = new Set();
-      
-      if (subscriberIds.length > 0) {
-        const blocks = await db
-          .select()
-          .from(blockedUsers)
-          .where(
-            or(
-              and(
-                 eq(blockedUsers.userId, request.user.id),
-                 inArray(blockedUsers.blockedUserId, subscriberIds)
-              ),
-              and(
-                 inArray(blockedUsers.userId, subscriberIds),
-                 eq(blockedUsers.blockedUserId, request.user.id)
-              )
-            )
-          );
-          
-         blocks.forEach(block => {
-           if (block.userId === request.user.id) {
-             blockedSubscriberIds.add(block.blockedUserId);
-           } else {
-             blockedSubscriberIds.add(block.userId); 
-           }
-         });
-      }
-
-      const validSubscribers = subscribers.filter(sub => !blockedSubscriberIds.has(sub.userId));
-
-      if (request.policyDecision?.action !== 'REVIEW' && validSubscribers.length > 0) {
-        const notificationList = validSubscribers.map(sub => ({
-          userId: sub.userId,
-          type: 'topic_reply',
-          triggeredByUserId: request.user.id,
-          topicId,
-          postId: newPost.id,
-          message: `${request.user.username} 在 "${topic.title}" 中回复了`
-        }));
-
-        await fastify.notification.sendBatch(notificationList);
-      }
-    }
-
-    // 通用审核：按配置决定是否转入待审；未开启则直接通过并触发 POST_CREATED（发积分等，仅限楼层>1，由适配器判断）
-    const moderation = await fastify.moderation.submit({
-      forceReview: request.policyDecision?.action === 'REVIEW',
-      targetType: 'post',
-      targetId: newPost.id,
-      submittedBy: request.user.id,
-      snapshot: {
-        preview: content ? content.slice(0, 200) : null,
-        topicId: newPost.topicId,
-        topicTitle: topic.title,
-      },
-    });
-    newPost.approvalStatus = moderation.status;
-
-    const requiresApproval = moderation.status === 'pending';
-    const message = requiresApproval
-      ? '您的回复已提交，等待审核后将公开显示'
-      : '回复发布成功';
-
-    return {
-      post: newPost,
-      message,
-      requiresApproval
-    };
   });
 
   // 更新帖子
